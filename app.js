@@ -1357,13 +1357,25 @@
       $('muse-accounts').innerHTML = '<p class="admin-empty">Aucun compte Muse. Ajoute-en un avec <strong>08_CONNEXION_MUSE.bat</strong> sur ton PC.</p>';
       return;
     }
-    $('muse-accounts').innerHTML = accounts.map((item) => {
+    // Tous les comptes ensemble (tokens en plus compris) : moyenne de « utilisé » sur les jauges lues.
+    const read = accounts.filter((item) => typeof item.restant_pct === 'number');
+    const leftAll = read.length ? read.reduce((total, item) => total + Math.max(0, Math.min(100, item.restant_pct)), 0) / read.length : null;
+    const usedAll = leftAll === null ? null : 100 - leftAll;
+    const leftLabel = leftAll === null ? '' : (leftAll > 0 && leftAll < 1 ? '< 1' : String(Math.round(leftAll)));
+    const usedLabel = leftAll === null ? '' : (usedAll > 0 && usedAll < 1 ? '< 1' : String(100 - Math.round(leftAll)));
+    const allTone = usedAll === null ? '' : usedAll > 85 ? 'bad' : usedAll > 60 ? 'busy' : 'ok';
+    const summary = usedAll === null ? '' : `<article class="muse-card muse-total">
+        <header><strong>Tous les comptes</strong><span class="admin-chip ${allTone} muse-state"><strong>${usedLabel} % utilisés</strong></span></header>
+        <div class="muse-gauge ${allTone}"><span style="width:${100 - usedAll}%"></span></div><code class="ascii-gauge ${allTone}" aria-hidden="true">[${'█'.repeat(Math.round((100 - usedAll) / 5))}${'░'.repeat(20 - Math.round((100 - usedAll) / 5))}]</code>
+        <small>${leftLabel} % restant au total · ${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length} · tokens en plus compris</small>
+      </article>`;
+    $('muse-accounts').innerHTML = summary + accounts.map((item) => {
       const pct = typeof item.restant_pct === 'number' ? Math.max(0, Math.min(100, item.restant_pct)) : null;
       const state = item.valide === false ? ['Session expirée', 'bad'] : item.limite_atteinte ? ['Quota épuisé', 'bad'] : pct !== null && pct < 15 ? ['Presque épuisé', 'busy'] : ['Disponible', 'ok'];
       const tone = pct === null ? '' : pct < 15 ? 'bad' : pct < 40 ? 'busy' : 'ok';
       const gauge = pct === null
         ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
-        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><code class="ascii-gauge ${tone}" aria-hidden="true">[${'█'.repeat(Math.round(pct / 5))}${'░'.repeat(20 - Math.round(pct / 5))}]</code><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens left/i, 'restants'))}</small>` : ''}`;
+        : `<div class="muse-gauge ${tone}"><span style="width:${pct > 0 ? Math.max(pct, 1) : 0}%"></span></div><code class="ascii-gauge ${tone}" aria-hidden="true">[${'█'.repeat(Math.round(pct / 5))}${'░'.repeat(20 - Math.round(pct / 5))}]</code><small>${pct > 0 && pct < 1 ? '< 1' : pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens? left/i, 'restants'))} · comptés dans la barre${typeof item.restant_semaine_pct === 'number' ? ` (semaine seule : ${Math.round(item.restant_semaine_pct)} %)` : ''}</small>` : ''}`;
       return `<article class="muse-card">
         <header><strong>${escapeHtml(item.nom)}</strong>${item.epingle ? '<span class="muse-tag">épinglé</span>' : (item.actif ? '<span class="muse-tag">actif</span>' : '')}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}

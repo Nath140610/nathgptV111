@@ -580,7 +580,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         data = (await admin_upstream("GET", "/admin/muse/quota")).json()
         keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
                 "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite",
-                "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle")
+                "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle", "restant_semaine_pct")
         accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
         return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
                 "pause_hours": data.get("pause_limite_heures"), "accounts": accounts}
