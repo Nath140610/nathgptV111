@@ -1155,6 +1155,82 @@
     catch (error) { $('usage-body').innerHTML = `<p class="admin-empty">${escapeHtml(error.message)}</p>`; }
   }
   $('usage-button').addEventListener('click', openUsage);
+
+  // ----- Galerie « Mes créations » -----
+  let galleryItems = [];
+  let galleryFilter = 'all';
+  let galleryTimer = null;
+  function formatLeft(expires) {
+    const ms = expires * 1000 - Date.now();
+    if (ms <= 0) return 'supprimée';
+    const total = Math.max(1, Math.ceil(ms / 60000));
+    const hours = Math.floor(total / 60);
+    const minutes = total % 60;
+    return hours ? `supprimée dans ${hours} h ${String(minutes).padStart(2, '0')}` : `supprimée dans ${minutes} min`;
+  }
+  function renderGallery() {
+    const now = Date.now() / 1000;
+    const items = galleryItems.filter((item) => item.expires > now && (galleryFilter === 'all' || item.kind === galleryFilter));
+    if (!items.length) {
+      $('gallery-grid').innerHTML = `<p class="admin-empty gallery-empty">${galleryItems.length ? 'Rien dans ce filtre' : 'Rien pour l’instant : tes images et vidéos apparaîtront ici'}</p>`;
+      return;
+    }
+    $('gallery-grid').innerHTML = items.map((item) => {
+      const url = escapeHtml(item.url);
+      const media = item.kind === 'video'
+        ? `<video src="${url}#t=0.5" muted playsinline preload="metadata" controls></video>`
+        : `<img src="${url}" alt="${escapeHtml(item.prompt || 'Image générée')}" loading="lazy">`;
+      const urgent = item.expires - now < 15 * 60;
+      const hasChat = item.conversation_id && chats.some((chat) => chat.id === item.conversation_id);
+      return `<figure class="gallery-item">${media}<figcaption>
+        <span class="gallery-kind">${item.kind === 'video' ? 'Vidéo' : 'Image'}</span>
+        <p>${escapeHtml(item.prompt || 'Sans description')}</p>
+        <small class="gallery-left${urgent ? ' is-urgent' : ''}" data-expires="${Number(item.expires)}">${formatLeft(item.expires)}</small>
+        <div class="gallery-actions"><a href="${url}" download>Télécharger</a>${hasChat ? `<button type="button" data-gallery-chat="${escapeHtml(item.conversation_id)}" title="Ouvrir la conversation">Ouvrir</button>` : ''}</div>
+      </figcaption></figure>`;
+    }).join('');
+  }
+  function tickGallery() {
+    const now = Date.now() / 1000;
+    let expired = false;
+    $('gallery-grid').querySelectorAll('[data-expires]').forEach((node) => {
+      const expires = Number(node.dataset.expires);
+      node.textContent = formatLeft(expires);
+      node.classList.toggle('is-urgent', expires - now < 15 * 60);
+      if (expires <= now) expired = true;
+    });
+    if (expired) renderGallery();
+  }
+  async function openGallery() {
+    closeMenu();
+    $('gallery-grid').innerHTML = '<p class="admin-empty gallery-empty">Chargement…</p>';
+    $('gallery-dialog').showModal();
+    try {
+      galleryItems = (await api('/api/gallery')).items || [];
+      renderGallery();
+    } catch (error) { $('gallery-grid').innerHTML = `<p class="admin-empty gallery-empty">${escapeHtml(error.message)}</p>`; }
+    clearInterval(galleryTimer);
+    galleryTimer = setInterval(tickGallery, 30000);
+  }
+  $('gallery-button').addEventListener('click', openGallery);
+  $('gallery-close').addEventListener('click', () => $('gallery-dialog').close());
+  $('gallery-dialog').addEventListener('close', () => { clearInterval(galleryTimer); $('gallery-grid').querySelectorAll('video').forEach((video) => video.pause()); });
+  $('gallery-dialog').addEventListener('click', (event) => {
+    if (event.target === $('gallery-dialog')) { $('gallery-dialog').close(); return; }
+    const chip = event.target.closest('[data-filter]');
+    if (chip) {
+      galleryFilter = chip.dataset.filter;
+      $('gallery-filter').querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-on', button === chip));
+      renderGallery();
+      return;
+    }
+    const chatButton = event.target.closest('[data-gallery-chat]');
+    if (chatButton && chats.some((chat) => chat.id === chatButton.dataset.galleryChat)) {
+      $('gallery-dialog').close();
+      activeId = chatButton.dataset.galleryChat;
+      renderAll();
+    }
+  });
   $('usage-close').addEventListener('click', () => $('usage-dialog').close());
   $('usage-dialog').addEventListener('click', (event) => { if (event.target === $('usage-dialog')) $('usage-dialog').close(); });
   // « Modifier » sous une image : le prochain message décrit la modification à appliquer.
@@ -1297,7 +1373,53 @@
       </article>`;
     }).join('');
   }
+  // ----- Statistiques (Admin) -----
+  let statsDays = 7;
+  function statBars(values, labels, title, unit) {
+    const max = Math.max(1, ...values);
+    const peak = values.indexOf(Math.max(...values));
+    return `<div class="stat-chart" role="img" aria-label="${escapeHtml(title)}">${values.map((value, index) => `<div class="stat-col${value && index === peak ? ' is-peak' : ''}" tabindex="0" data-tip="${escapeHtml(`${labels[index]} : ${value} ${unit}`)}"><span style="transform:scaleY(${value / max})"></span></div>`).join('')}</div>`;
+  }
+  function renderStats(data) {
+    const days = data.days || [];
+    const sum = (kind) => days.reduce((total, day) => total + (Number(day[kind]) || 0), 0);
+    const people = data.people || [];
+    const hours = Array.from({ length: 24 }, (_, hour) => ['chat', 'image', 'video'].reduce((total, kind) => total + (Number(data.hours?.[kind]?.[hour]) || 0), 0));
+    const peakHour = hours.indexOf(Math.max(...hours));
+    const perDay = days.map((day) => (Number(day.chat) || 0) + (Number(day.image) || 0) + (Number(day.video) || 0));
+    const dayLabels = days.map((day) => new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day.day}T12:00:00Z`)));
+    const top = people.slice(0, 10);
+    const topMax = Math.max(1, ...top.map((person) => person.total));
+    const muse = Object.entries(data.muse || {}).sort((a, b) => b[1] - a[1]);
+    const museMax = Math.max(1, ...muse.map(([, n]) => n));
+    const fmt = (n) => Number(n).toLocaleString('fr-FR');
+    $('stats-body').innerHTML = `
+      <div class="stat-tiles">
+        <div class="stat-tile"><span>Messages</span><strong>${fmt(sum('chat'))}</strong></div>
+        <div class="stat-tile"><span>Images</span><strong>${fmt(sum('image'))}</strong></div>
+        <div class="stat-tile"><span>Vidéos (10 s)</span><strong>${fmt(sum('video'))}</strong></div>
+        <div class="stat-tile"><span>Personnes actives</span><strong>${fmt(people.filter((person) => person.total).length)}</strong></div>
+      </div>
+      <div class="stat-block"><h4>Qui génère le plus</h4>${top.length ? `<ol class="stat-rank">${top.map((person) => `<li><span class="stat-name">${escapeHtml(person.pseudo)}</span><span class="stat-track"><span style="transform:scaleX(${person.total / topMax})"></span></span><code>${fmt(person.chat)} msg · ${fmt(person.image)} img · ${fmt(person.video)} vid</code></li>`).join('')}</ol>` : '<p class="admin-empty">Aucune génération sur la période</p>'}</div>
+      <div class="stat-block"><h4>Heures de pointe <small>${Math.max(...hours) ? `pic à ${peakHour} h` : ''}</small></h4>${statBars(hours, hours.map((_, hour) => `${hour} h`), 'Générations par heure', 'générations')}<div class="stat-axis"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>23 h</span></div></div>
+      <div class="stat-block"><h4>Activité par jour</h4>${statBars(perDay, dayLabels, 'Générations par jour', 'générations')}<div class="stat-axis"><span>${escapeHtml(dayLabels[0] || '')}</span><span>${escapeHtml(dayLabels[dayLabels.length - 1] || '')}</span></div></div>
+      <div class="stat-block"><h4>Demandes par compte Muse</h4>${muse.length ? `<ol class="stat-rank">${muse.map(([name, n]) => `<li><span class="stat-name">${escapeHtml(name)}</span><span class="stat-track"><span style="transform:scaleX(${n / museMax})"></span></span><code>${fmt(n)}</code></li>`).join('')}</ol>` : '<p class="admin-empty">Aucune demande sur la période</p>'}</div>
+      <p class="usage-note">Une vidéo compte par tranche de 10 s · heures de Paris · le quota restant de chaque compte est dans « Quota Muse »</p>`;
+  }
+  async function refreshStats() {
+    try { renderStats(await api(`/api/admin/stats?days=${statsDays}`)); }
+    catch (error) { $('stats-body').innerHTML = `<p class="admin-empty">${escapeHtml(error.message)}</p>`; }
+  }
+  $('stats-range').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-days]');
+    if (!button || button.classList.contains('is-active')) return;
+    statsDays = Number(button.dataset.days) === 30 ? 30 : 7;
+    $('stats-range').querySelectorAll('[data-days]').forEach((item) => item.classList.toggle('is-active', item === button));
+    refreshStats();
+  });
+
   async function refreshMuse() {
+    refreshStats();
     if (!limitData) refreshLimits();
     try { renderMuse(await api('/api/admin/muse')); }
     catch (error) { $('muse-accounts').innerHTML = `<p class="admin-empty">Quota indisponible : ${escapeHtml(error.message)}</p>`; }

@@ -639,10 +639,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             return None
 
     # ----- Images générées : stockées sur la VM (supprimées par elle après 4 h) -----
-    async def vm_save_image(account_key: str, name: str, data: bytes) -> None:
+    async def vm_save_image(account_key: str, name: str, data: bytes, meta: dict | None = None) -> None:
         path = f"/storage/images/{image_folder(account_key)}/{name}"
+        # Demande + conversation, pour la galerie « Mes créations » (en-tête base64, sans accents cassés).
+        headers = {"X-Media-Meta": base64.urlsafe_b64encode(json.dumps(meta, ensure_ascii=False).encode()[:2500]).decode().rstrip("=")} if meta else None
         try:
-            response = await client.admin("PUT", path, content=data, read_timeout=60)
+            response = await client.admin("PUT", path, content=data, read_timeout=60, headers=headers)
         except httpx.HTTPError as error:
             raise StoreError("VM injoignable") from error
         if response.status_code != 200:
@@ -1033,6 +1035,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 return done
             return {**done, "account_tokens_used": total, "usage_estimated": account["usage_estimated"] or not isinstance(exact, int)}
 
+        media_meta = {"prompt": prompt[:500], "conversation_id": conversation_id}
+
         async def store_image(data: dict) -> dict | None:
             """Enregistre l'image sur la VM (4 h) et renvoie un lien court au navigateur."""
             decoded = decode_image(data)
@@ -1041,7 +1045,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raw, mime_type = decoded
             name = f"{uuid.uuid4().hex}.{IMAGE_TYPES[mime_type]}"
             try:
-                await vm_save_image(account["key"], name, raw)
+                await vm_save_image(account["key"], name, raw, media_meta)
             except StoreError as error:
                 LOG.error("Image non enregistrée dans le stockage (%s) : gardée en mémoire", error)
                 remember_image(account["key"], name, raw)
@@ -1063,7 +1067,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 return None
             name = f"{uuid.uuid4().hex}.{VIDEO_TYPES[mime_type]}"
             try:
-                await vm_save_image(account["key"], name, raw)
+                await vm_save_image(account["key"], name, raw, media_meta)
             except StoreError as error:
                 LOG.error("Vidéo non enregistrée sur la VM (%s)", error)
                 return None
@@ -1212,6 +1216,45 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         except (httpx.HTTPError, ValueError):
             cancelled = False
         return {"ok": True, "cancelled": cancelled}
+
+    @app.get("/api/gallery")
+    async def gallery(request: Request):
+        """« Mes créations » : images (4 h) et vidéos (1 h) encore gardées, avec l'heure de suppression."""
+        account = await current_account(request)
+        try:
+            response = await client.admin("GET", f"/storage/images/{image_folder(account['key'])}", read_timeout=15)
+            items = response.json().get("items") if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            items = None
+        if not isinstance(items, list):
+            raise HTTPException(502, detail="Galerie indisponible pour le moment.")
+        out = []
+        for item in items:
+            name = str(item.get("name") or "")
+            if VIDEO_NAME_RE.fullmatch(name):
+                url = f"/api/videos/{name}"
+            elif re.fullmatch(r"[a-f0-9]{32}\.(png|jpg|webp)", name):
+                url = f"/api/images/{name}"
+            else:
+                continue
+            out.append({"url": url, "kind": item.get("kind"), "created": item.get("created"), "expires": item.get("expires"),
+                        "size": item.get("size"), "prompt": item.get("prompt") or "", "conversation_id": item.get("conversation_id") or ""})
+        return {"ok": True, "items": out}
+
+    @app.get("/api/admin/stats")
+    async def admin_stats(request: Request, days: int = 7):
+        """Qui génère le plus, heures de pointe, activité par jour, demandes par compte Muse."""
+        await admin_account(request)
+        days = 30 if days >= 30 else 7
+        data = (await admin_upstream("GET", f"/admin/stats?days={days}")).json()
+        names = {image_folder(item["key"]): item["pseudo"] for item in await store.list_accounts()}
+        people = [{"pseudo": names.get(owner, "Compte supprimé"), **{k: int(v.get(k, 0)) for k in ("chat", "image", "video")}}
+                  for owner, v in (data.get("owners") or {}).items()]
+        for person in people:
+            person["total"] = person["chat"] + person["image"] + person["video"]
+        people.sort(key=lambda item: item["total"], reverse=True)
+        return {"ok": True, "days": data.get("days") or [], "hours": data.get("hours") or {}, "people": people,
+                "muse": data.get("muse") or {}}
 
     @app.get("/api/queue")
     async def queue_state(request: Request):

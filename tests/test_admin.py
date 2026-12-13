@@ -273,3 +273,39 @@ def test_video_30s_reference_et_notification(tmp_path):
             assert asks[0]['owner'] == asks[0]['video_owner']
             assert (await client.post('/api/chat/visibility', json={'request_id': 'req_video_30', 'hidden': True})).status_code == 200
     asyncio.run(run())
+
+
+def test_galerie_et_statistiques(tmp_path):
+    """Galerie : liens vers les médias encore gardés ; statistiques : pseudos à la place des empreintes."""
+    import asyncio
+    import httpx
+    from server import Settings, create_app
+    from services.store import image_folder
+
+    def vm(request: httpx.Request):
+        if request.url.path == f"/storage/images/{image_folder('admin')}":
+            return httpx.Response(200, json={'ok': True, 'items': [
+                {'name': 'a' * 32 + '.png', 'kind': 'image', 'created': 1, 'expires': 99, 'prompt': 'un chat', 'conversation_id': 'conversation_1'},
+                {'name': 'b' * 32 + '.mp4', 'kind': 'video', 'created': 1, 'expires': 99},
+                {'name': '../secret', 'kind': 'image'}]})
+        if request.url.path == '/admin/stats':
+            assert request.url.params['days'] == '30'
+            return httpx.Response(200, json={'ok': True, 'days': [{'day': '2026-12-13', 'chat': 3, 'image': 1, 'video': 2}],
+                                             'hours': {'chat': [0] * 24}, 'muse': {'compte1': 4},
+                                             'owners': {image_folder('admin'): {'chat': 3, 'image': 1, 'video': 2}, 'f' * 24: {'chat': 9}}})
+        return httpx.Response(404)
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            await client.post('/api/auth/signup', json={'pseudo': 'admin', 'password': 'motdepasse1'})
+            items = (await client.get('/api/gallery')).json()['items']
+            assert [i['url'] for i in items] == ['/api/images/' + 'a' * 32 + '.png', '/api/videos/' + 'b' * 32 + '.mp4']
+            assert items[0]['prompt'] == 'un chat'
+            assert (await client.get('/api/admin/stats?days=30')).status_code == 403
+            await app.state.store.set_role('admin', 'is_admin', True)
+            stats = (await client.get('/api/admin/stats?days=30')).json()
+            assert stats['people'][0] == {'pseudo': 'Compte supprimé', 'chat': 9, 'image': 0, 'video': 0, 'total': 9}
+            assert stats['people'][1]['pseudo'] == 'admin' and stats['people'][1]['total'] == 6 and stats['muse'] == {'compte1': 4}
+    asyncio.run(run())

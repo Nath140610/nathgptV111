@@ -60,7 +60,7 @@
       <input id="search-input" class="search-input" type="search" placeholder="Rechercher une conversation" aria-label="Rechercher une conversation" hidden>
       <div class="sidebar-section-title">Conversations</div>
       <nav id="chat-list" class="chat-list" aria-label="Conversations"></nav>
-      <div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span> Propulsé par Muse</div><div class="profile-wrap" data-menu><button id="profile-button" class="profile-button" aria-expanded="false"><span id="avatar" class="avatar"></span><span class="profile-name"><span id="profile-name"></span><small>Compte NathGPT</small></span><span data-icon="more" data-size="18"></span></button><div id="profile-menu" class="popover profile-popover" hidden><button id="cricut-button" hidden><span data-icon="scissors" data-size="16"></span> Mode Cricut</button><button id="usage-button"><span data-icon="gauge" data-size="16"></span> Utilisation</button><button id="admin-button" hidden><span data-icon="shield" data-size="16"></span> Administration</button><button id="logout-button"><span data-icon="logout" data-size="16"></span> Se déconnecter</button></div></div></div>
+      <div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span> Propulsé par Muse</div><div class="profile-wrap" data-menu><button id="profile-button" class="profile-button" aria-expanded="false"><span id="avatar" class="avatar"></span><span class="profile-name"><span id="profile-name"></span><small>Compte NathGPT</small></span><span data-icon="more" data-size="18"></span></button><div id="profile-menu" class="popover profile-popover" hidden><button id="cricut-button" hidden><span data-icon="scissors" data-size="16"></span> Mode Cricut</button><button id="gallery-button"><span data-icon="image" data-size="16"></span> Mes créations</button><button id="usage-button"><span data-icon="gauge" data-size="16"></span> Utilisation</button><button id="admin-button" hidden><span data-icon="shield" data-size="16"></span> Administration</button><button id="logout-button"><span data-icon="logout" data-size="16"></span> Se déconnecter</button></div></div></div>
     </aside>
     <main class="main-panel">
       <header class="topbar"><button id="open-sidebar" class="icon-button mobile-menu" aria-label="Ouvrir le menu"><span data-icon="menu" data-size="20"></span></button><div class="topbar-title"><span id="topbar-title-text">NathGPT</span> <span data-icon="chevron" data-size="15"></span></div><div class="topbar-right"><button id="topbar-new" class="icon-button topbar-new" aria-label="Nouvelle conversation"><span data-icon="plus" data-size="19"></span></button></div></header>
@@ -94,6 +94,13 @@
       <small>Tu ne vois pas l’option ? Ouvre ce lien dans Safari</small>
     </div>
   </div>
+  <dialog id="gallery-dialog" class="sticker-dialog gallery-dialog" aria-labelledby="gallery-title">
+    <div class="sticker-sheet gallery-sheet">
+      <header class="sticker-head"><div><h2 id="gallery-title">Mes créations</h2><p>Les images restent 4 h et les vidéos 1 h : télécharge celles que tu veux garder</p></div><button id="gallery-close" type="button" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
+      <div id="gallery-filter" class="sticker-chips gallery-filter" role="radiogroup" aria-label="Filtrer"><button type="button" data-filter="all" class="is-on">Tout</button><button type="button" data-filter="image">Images</button><button type="button" data-filter="video">Vidéos</button></div>
+      <div id="gallery-grid" class="gallery-grid"></div>
+    </div>
+  </dialog>
   <dialog id="usage-dialog" class="sticker-dialog usage-dialog" aria-labelledby="usage-title">
     <div class="sticker-sheet usage-sheet">
       <header class="sticker-head"><div><h2 id="usage-title">Utilisation</h2><p>Tes limites se remettent à zéro chaque jour à minuit et chaque lundi</p></div><button id="usage-close" type="button" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
@@ -137,6 +144,10 @@
       </div>
       <div class="admin-actions"><button id="admin-refresh" type="button"><span data-icon="refresh" data-size="16"></span> Actualiser</button><button id="admin-release" type="button" hidden><span data-icon="stop-circle" data-size="16"></span> Libérer</button><button id="admin-restart" type="button" class="is-danger"><span data-icon="power" data-size="16"></span> <span id="admin-restart-label">Relancer NathGPT</span></button></div>
       <p id="admin-message" class="admin-message" hidden></p>
+      <section class="admin-videos admin-stats" aria-labelledby="stats-title">
+        <div class="admin-muse-head"><h3 id="stats-title">Statistiques</h3><div id="stats-range" class="admin-segment" role="radiogroup" aria-label="Période"><button type="button" data-days="7" class="is-active">7 jours</button><button type="button" data-days="30">30 jours</button></div></div>
+        <div id="stats-body" class="stats-body"><p class="admin-empty">Chargement…</p></div>
+      </section>
       <section class="admin-muse" aria-labelledby="muse-title">
         <div class="admin-muse-head"><h3 id="muse-title">Quota Muse</h3><small id="muse-meta"></small><button id="muse-refresh" type="button" class="muse-reset"><span data-icon="refresh" data-size="14"></span> Lire la jauge</button></div>
         <div class="muse-pin"><span>Compte utilisé</span><div id="muse-pin" class="admin-segment" role="radiogroup" aria-label="Compte Muse utilisé"></div></div>
