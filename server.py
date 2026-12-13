@@ -1010,8 +1010,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             # Une seule image de référence (photo, dessin…) au plus.
             if len(files) > 1 or any(not str(item.get("mime_type", "")).startswith("image/") for item in files):
                 raise HTTPException(400, detail="En mode vidéo, joins une seule image de référence.")
-            if seconds not in (10, 20, 30, 40) or isinstance(seconds, bool):
-                raise HTTPException(400, detail="Durée de vidéo invalide : 10, 20, 30 ou 40 secondes.")
+            if seconds not in (10, 20, 30, 40, 50, 60) or isinstance(seconds, bool):
+                raise HTTPException(400, detail="Durée de vidéo invalide : de 10 à 60 secondes, par tranche de 10.")
         else:
             seconds = 10
         usage_kind = "video" if video_task else ("image" if payload.get("mode") == "Image" or edit_image is not None else "chat")

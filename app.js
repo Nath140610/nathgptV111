@@ -1109,7 +1109,7 @@
   $('video-options').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-seconds]');
     if (chip) {
-      videoSeconds = [10, 20, 30, 40].includes(Number(chip.dataset.seconds)) ? Number(chip.dataset.seconds) : 10;
+      videoSeconds = [10, 20, 30, 40, 50, 60].includes(Number(chip.dataset.seconds)) ? Number(chip.dataset.seconds) : 10;
       if (mode === 'Video') $('message-input').placeholder = videoPlaceholder();
       $('video-options').querySelectorAll('[data-seconds]').forEach((button) => button.classList.toggle('is-on', button === chip));
       return;

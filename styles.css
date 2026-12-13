@@ -936,3 +936,4 @@ html.install-locked,html.install-locked body{overflow:hidden}
 /* File d'attente */
 .assistant-status.is-queued{color:var(--text)}
 .assistant-status.is-queued::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:#e0b25b;vertical-align:middle}
+@media (max-width:700px){.video-length{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.video-length button{min-width:44px;padding-inline:8px}}

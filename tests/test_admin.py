@@ -228,6 +228,7 @@ def test_limites_utilisation_et_epinglage(tmp_path):
             assert (await client.post('/api/chat', json={**base, 'files': [png, png]})).status_code == 400
             assert (await client.post('/api/chat', json={**base, 'files': [pdf]})).status_code == 400
             assert (await client.post('/api/chat', json={**base, 'video_seconds': 25})).status_code == 400
+            assert (await client.post('/api/chat', json={**base, 'video_seconds': 70})).status_code == 400
             # 10 s = 1 vidéo : avec 2 vidéos restantes, 40 s (4) est refusé avant d'appeler Muse.
             usage['video']['jour'].update(left=2, limit=5)
             r = await client.post('/api/chat', json={**base, 'video_seconds': 40})
