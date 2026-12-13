@@ -147,6 +147,14 @@ def _image_data(payload) -> dict | None:
     return {"base64": encoded, "mime_type": str(payload.get("mime_type") or "image/png"), "filename": str(payload.get("filename") or "image.png")}
 
 
+def _video_data(payload) -> dict | None:
+    """Vidéo de l'API (MP4/WebM en base64), générée par Muse."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("base64"), str) or not payload["base64"]:
+        return None
+    return {"base64": payload["base64"], "mime_type": str(payload.get("mime_type") or "video/mp4"),
+            "filename": str(payload.get("filename") or "video.mp4")}
+
+
 def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
     """Convertit les variantes SSE usuelles en delta/replace/image/done/error."""
     payload = _parse_data(event.data)
@@ -166,6 +174,9 @@ def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
     if kind == "image":
         image = _image_data(payload)
         return ("image", image) if image else None
+    if kind == "video":
+        video = _video_data(payload)
+        return ("video", video) if video else None
     if kind == "done":
         return "done", _usage_data(payload)
     if kind == "error":
@@ -193,7 +204,7 @@ class NathGPTClient:
         self.model = (model or "NGT2").strip()
 
     async def open_stream(self, prompt: str, conversation_id: str, *, image: bool = False,
-                          files: list[dict] | None = None) -> tuple[httpx.AsyncClient, httpx.Response]:
+                          files: list[dict] | None = None, video_owner: str | None = None) -> tuple[httpx.AsyncClient, httpx.Response]:
         # write=90 : l'envoi de fichiers joints (jusqu'à 25 Mo) vers la VM peut être long.
         # read=120 : l'API envoie un keep-alive toutes les 8 s, même pendant une image.
         timeout = httpx.Timeout(connect=5, read=120, write=90, pool=5)
@@ -207,7 +218,8 @@ class NathGPTClient:
                 "Cache-Control": "no-cache",
             },
             json={"prompt": prompt, "conversation_id": conversation_id, "stream": True, "model": self.model,
-                  **({"response_type": "image"} if image else {}), **({"files": files} if files else {})},
+                  **({"response_type": "video", "video_owner": video_owner} if video_owner else ({"response_type": "image"} if image else {})),
+                  **({"files": files} if files else {})},
         )
         try:
             response = await client.send(request, stream=True)

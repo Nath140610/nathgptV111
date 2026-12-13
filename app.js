@@ -17,6 +17,7 @@
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>',
     film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
+    pencil: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
     scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
     power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
@@ -85,8 +86,21 @@
       || /\b(?:poeme|poesie|histoire|recette|blague|email|mail|lettre|article|texte|exercice)\b/.test(prompt)
       || /^\s*(?:bonjour|salut|hello|ping|qui|que|quoi|comment|pourquoi|quand|combien|est ce que)\b/.test(prompt)
       || (!image && prompt.includes('?'));
-    return { image, text };
+    const video = /^\s*\/video\b/.test(prompt)
+      || (!asksHow && /\b(?:genere|generer|cree|creer|fais|fait|faire|realise|realiser|anime|animer|produis)\b.{0,60}\b(?:videos?|clips?|animations?)\b/.test(prompt));
+    return { image: image && !video, text, video };
   }
+  // « mets-le en bleu », « ajoute un chapeau »… juste après une image : on modifie cette image.
+  const EDIT_RE = /^\s*(?:et\s+)?(?:mets?|met|change|changer|rends?|rendre|ajoute|ajouter|enleve|enlever|retire|retirer|remplace|remplacer|modifie|modifier|fais(?:[- ](?:le|la|les))?|transforme|agrandis|recadre|colorie|plus|moins|sans|avec|en)\b/;
+  function lastImageMessage(chat) {
+    const last = [...(chat?.messages || [])].reverse().find((message) => message.role === 'assistant');
+    return last && safeImages(last).length ? last : null;
+  }
+  function looksLikeImageEdit(content, chat) {
+    const prompt = String(content).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return Boolean(lastImageMessage(chat)) && prompt.length <= 300 && EDIT_RE.test(prompt) && !classifyPrompt(content).video;
+  }
+  const editPrompt = (change) => `Modifie l’image jointe : ${change.replace(/[.\s]+$/, '')}. Garde tout le reste identique (sujet, cadrage, style, couleurs, texte), applique seulement ce changement, et renvoie la nouvelle image en haute qualité.`;
   function modeMismatch(selectedMode, content) {
     const intent = classifyPrompt(content);
     if (selectedMode !== 'Image' && intent.image) return 'Image';
@@ -219,6 +233,8 @@
   let attachments = [];
   let authMode = 'signup';
   let mode = 'Agent';
+  let editingImage = false;
+  let editingImageUrl = null;
   let openMenu = '';
   let pendingRequest = null;
   let preparingFiles = false;
@@ -473,17 +489,17 @@
     $('messages').innerHTML = `<div class="conversation-date">${shortDate(chat.updatedAt)}</div>${chat.messages.map((message) => {
       if (message.role === 'assistant') {
         const thinking = message.state === 'streaming';
-        const isImage = thinking && message.task === 'image';
+        const isImage = thinking && (message.task === 'image' || message.task === 'video');
         const visual = isImage ? '<div class="image-processing-ring" data-image-ring="processing" aria-label="Traitement en cours"></div>' : `<div class="assistant-orb" data-thinking-orb="${thinking ? (message.content ? 'composing' : 'working') : 'breathing'}" aria-label="Statut de NathGPT"></div>`;
-        const status = thinking ? `<div class="assistant-status">${isImage ? 'Traitement de la demande…' : (message.content ? 'Rédige…' : 'Réfléchit…')}</div>` : '';
+        const status = thinking ? `<div class="assistant-status">${message.task === 'video' ? 'Muse tourne ta vidéo… (1 à 4 min)' : (isImage ? 'Traitement de la demande…' : (message.content ? 'Rédige…' : 'Réfléchit…'))}</div>` : '';
         const displayContent = formattedMessage(chat, message);
         const content = displayContent ? `<div class="message-text assistant-markdown">${window.NathGPTMarkdown?.render(displayContent) || escapeHtml(displayContent)}</div>` : '';
         const error = message.error ? `<div class="message-error" role="alert">${escapeHtml(message.error)}</div>` : '';
-        const images = renderImages(message);
+        const images = renderImages(message) + renderVideos(message);
         const copy = message.content && !thinking ? `<button class="copy-answer" data-copy-message="${escapeHtml(message.id)}" type="button" aria-label="Copier la réponse">${icon('copy', 14)} Copier</button>` : '';
         return `<div class="message-row assistant-message ${isImage ? 'image-processing-message' : ''}" data-message-id="${escapeHtml(message.id)}">${visual}<div class="message-body">${status}${content}${images}${error}${copy}</div></div>`;
       }
-      return `<div class="message-row user-message"><span class="message-avatar">${escapeHtml(account.pseudo[0].toUpperCase())}</span><div class="message-body"><div class="message-author">Vous</div>${message.content ? `<div class="message-text">${escapeHtml(message.content)}</div>` : ''}${message.attachments?.length ? `<div class="message-files">${message.attachments.map((file) => `<span>${icon('file', 16)} ${escapeHtml(file.name)}</span>`).join('')}</div>` : ''}</div></div>`;
+      return `<div class="message-row user-message"><span class="message-avatar">${escapeHtml(account.pseudo[0].toUpperCase())}</span><div class="message-body"><div class="message-author">Vous${message.edit ? ' <span class="edit-tag">modification</span>' : ''}${message.task === 'video' ? ' <span class="edit-tag">vidéo</span>' : ''}</div>${message.content ? `<div class="message-text">${escapeHtml(message.content)}</div>` : ''}${message.attachments?.length ? `<div class="message-files">${message.attachments.map((file) => `<span>${icon('file', 16)} ${escapeHtml(file.name)}</span>`).join('')}</div>` : ''}</div></div>`;
     }).join('')}`;
     window.NathGPTOrbs?.mountAll();
     window.NathGPTRings?.mountAll();
@@ -492,10 +508,18 @@
   function safeImages(message) {
     return (Array.isArray(message.images) ? message.images : []).filter((image) => /^\/api\/images\/[a-f0-9]{32}\.(png|jpg|webp)$/.test(image?.url || ''));
   }
+  function safeVideos(message) {
+    return (Array.isArray(message.videos) ? message.videos : []).filter((video) => /^\/api\/videos\/[a-f0-9]{32}\.(mp4|webm)$/.test(video?.url || ''));
+  }
+  function renderVideos(message) {
+    const videos = safeVideos(message);
+    if (!videos.length) return '';
+    return `<div class="message-images">${videos.map((video, index) => `<figure class="generated-image generated-video"><video src="${escapeHtml(video.url)}" controls playsinline loop preload="metadata" aria-label="Vidéo générée ${index + 1}"></video><span class="image-actions"><button type="button" class="image-download" data-image-save="${escapeHtml(video.url)}" data-filename="${escapeHtml(video.filename || `nathgpt-${index + 1}.mp4`)}">${icon('arrow-up', 14)} Télécharger</button></span></figure>`).join('')}<p class="image-ttl">Vidéo gardée 1 h seulement : télécharge-la pour la conserver.</p></div>`;
+  }
   function renderImages(message) {
     const images = safeImages(message);
     if (!images.length) return '';
-    return `<div class="message-images">${images.map((image, index) => `<figure class="generated-image"><button type="button" class="image-open" data-image-open="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}" aria-label="Agrandir l’image ${index + 1}"><img src="${escapeHtml(image.url)}" alt="Image générée ${index + 1}" loading="lazy"></button><span class="image-actions">${account?.cricut ? `<button type="button" class="image-download image-cricut" data-image-cricut="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('scissors', 14)} Cricut</button>` : ''}<button type="button" class="image-download" data-image-save="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('arrow-up', 14)} Télécharger</button></span></figure>`).join('')}<p class="image-ttl">Image gardée 4 h : télécharge-la pour la conserver.</p></div>`;
+    return `<div class="message-images">${images.map((image, index) => `<figure class="generated-image"><button type="button" class="image-open" data-image-open="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}" aria-label="Agrandir l’image ${index + 1}"><img src="${escapeHtml(image.url)}" alt="Image générée ${index + 1}" loading="lazy"></button><span class="image-actions"><button type="button" class="image-download image-edit" data-image-edit="${escapeHtml(message.id)}">${icon('pencil', 14)} Modifier</button>${account?.cricut ? `<button type="button" class="image-download image-cricut" data-image-cricut="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('scissors', 14)} Cricut</button>` : ''}<button type="button" class="image-download" data-image-save="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('arrow-up', 14)} Télécharger</button></span></figure>`).join('')}<p class="image-ttl">Image gardée 4 h : télécharge-la pour la conserver.</p></div>`;
   }
   // Images de plus d'un jour : supprimées du serveur, on affiche un encart à la place d'une image cassée.
   document.addEventListener('error', (event) => {
@@ -658,15 +682,23 @@
     const accountKey = account.key;
     const now = Date.now();
     const id = activeId || newId();
-    // Image : bouton « Image » activé, ou demande d'image détectée dans le message.
-    const imageTask = Boolean(options.forceImage) || mode === 'Image' || classifyPrompt(content).image;
+    // Vidéo : bouton « Vidéo » ou demande détectée. Image : bouton « Image » ou demande détectée.
+    const intent = classifyPrompt(content);
+    const videoTask = !options.forceImage && (mode === 'Video' || intent.video);
+    const currentChat = chats.find((chat) => chat.id === id);
+    const editTask = !videoTask && (editingImage || (mode !== 'Image' && looksLikeImageEdit(content, currentChat)));
+    const imageTask = !videoTask && (editTask || Boolean(options.forceImage) || mode === 'Image' || intent.image);
+    const sentPrompt = editTask ? editPrompt(content) : content;
+    // Image à modifier : celle choisie avec « Modifier », sinon la dernière image de la conversation.
+    const editImage = editTask ? (editingImageUrl || safeImages(lastImageMessage(currentChat) || {}).slice(-1)[0]?.url || null) : null;
+    if (editingImage) stopImageEdit(false);
     const sending = attachments;
     let files;
     preparingFiles = true;
     try { files = await encodeFiles(sending); }
     catch (error) { showComposerError(error.message); return; }
     finally { preparingFiles = false; }
-    const message = { id: newId(), role: 'user', content, task: imageTask ? 'image' : 'chat', attachments: sending.map((file) => ({ name: file.name, size: file.size })), createdAt: now };
+    const message = { id: newId(), role: 'user', content, task: videoTask ? 'video' : (imageTask ? 'image' : 'chat'), edit: editTask || undefined, attachments: sending.map((file) => ({ name: file.name, size: file.size })), createdAt: now };
     const assistant = { id: newId(), role: 'assistant', content: '', task: message.task, state: 'streaming', createdAt: now };
     const existing = chats.find((chat) => chat.id === id);
     const title = content.split('\n')[0].slice(0, 45);
@@ -681,7 +713,7 @@
     updateSendButton();
     let donePayload = {};
     try {
-      const response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }, body: JSON.stringify({ prompt: content, conversation_id: id, request_id: assistant.id, stream: true, mode: imageTask ? 'Image' : mode, ...(files.length ? { files } : {}) }), signal: controller.signal });
+      const response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }, body: JSON.stringify({ prompt: sentPrompt, conversation_id: id, request_id: assistant.id, stream: true, mode: videoTask ? 'Video' : (imageTask ? 'Image' : 'Agent'), ...(editImage ? { edit_image: editImage } : {}), ...(files.length ? { files } : {}) }), signal: controller.signal });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         throw serverFailure(serverError(response.status, payload.detail));
@@ -695,6 +727,11 @@
         else if (event.event === 'replace') assistant.content = String(payload.text || '');
         else if (event.event === 'image') {
           assistant.images = [...safeImages(assistant), { url: String(payload.url || ''), filename: String(payload.filename || '') }];
+          if (updated.id === activeId) renderWorkspace();
+          continue;
+        }
+        else if (event.event === 'video') {
+          assistant.videos = [...safeVideos(assistant), { url: String(payload.url || ''), filename: String(payload.filename || '') }];
           if (updated.id === activeId) renderWorkspace();
           continue;
         }
@@ -736,13 +773,17 @@
     function applyResult(result) {
       assistant.content = String(result.answer || '');
       assistant.images = safeImages({ images: (result.images || []).map((image) => ({ url: String(image?.url || ''), filename: String(image?.filename || '') })) });
+      assistant.videos = safeVideos({ videos: (result.videos || []).map((video) => ({ url: String(video?.url || ''), filename: String(video?.filename || '') })) });
       if (updated.id === activeId) renderWorkspace();
     }
     async function finishReply() {
       const imageCount = safeImages(assistant).length;
-      if (!displayAssistantContent(assistant.content).trim() && !imageCount) throw serverFailure('NathGPT a renvoyé une réponse vide.');
+      const videoCount = safeVideos(assistant).length;
+      if (!displayAssistantContent(assistant.content).trim() && !imageCount && !videoCount) throw serverFailure('NathGPT a renvoyé une réponse vide.');
+      if (videoTask && !videoCount) throw serverFailure('Muse a répondu sans vidéo. Ta vidéo du jour n’a pas été comptée : réessaie.');
+      if (videoTask) refreshVideoQuota();
       recordUsage(accountKey, content, assistant.content, donePayload);
-      notifyIfHidden(imageCount ? 'Ton image est prête' : 'Réponse de NathGPT', imageCount ? title : displayAssistantContent(assistant.content).replace(/\s+/g, ' ').slice(0, 140), id);
+      notifyIfHidden(videoCount ? 'Ta vidéo est prête' : (imageCount ? 'Ton image est prête' : 'Réponse de NathGPT'), imageCount ? title : displayAssistantContent(assistant.content).replace(/\s+/g, ' ').slice(0, 140), id);
     }
   }
   // Fichiers joints : lus en base64 puis envoyés avec le message jusqu'à ChatGPT.
@@ -962,16 +1003,56 @@
     openMenu = '';
     for (const name of ['profile']) { $(`${name}-menu`).hidden = true; $(`${name}-button`).setAttribute('aria-expanded', 'false'); }
   }
+  let videoLeft = null;
+  function videoPlaceholder() {
+    if (videoLeft === 0) return 'Vidéo du jour déjà utilisée : reviens demain';
+    return `Décris la vidéo à créer… (1 par jour${videoLeft === 1 ? ', elle est dispo' : ''})`;
+  }
+  async function refreshVideoQuota() {
+    try {
+      const quota = await api('/api/video/quota');
+      videoLeft = typeof quota.left === 'number' ? quota.left : null;
+    } catch { videoLeft = null; }
+    $('video-toggle').dataset.left = videoLeft === null ? '' : String(videoLeft);
+    $('video-toggle').title = videoLeft === 0 ? 'Vidéo du jour déjà utilisée' : 'Créer une vidéo avec Muse (1 par jour)';
+    if (mode === 'Video') $('message-input').placeholder = videoPlaceholder();
+  }
   function setMode(next) {
-    mode = next === 'Image' ? 'Image' : 'Agent';
-    $('image-toggle').setAttribute('aria-pressed', String(mode === 'Image'));
-    $('image-toggle').classList.toggle('is-on', mode === 'Image');
-    $('message-input').placeholder = mode === 'Image' ? 'Décris l’image à créer…' : 'Écris à NathGPT…';
+    if (editingImage) stopImageEdit(false);
+    mode = next === 'Image' || next === 'Video' ? next : 'Agent';
+    for (const [id, value] of [['image-toggle', 'Image'], ['video-toggle', 'Video']]) {
+      $(id).setAttribute('aria-pressed', String(mode === value));
+      $(id).classList.toggle('is-on', mode === value);
+    }
+    $('message-input').placeholder = mode === 'Image' ? 'Décris l’image à créer…' : (mode === 'Video' ? videoPlaceholder() : 'Écris à NathGPT…');
+    if (mode === 'Video') refreshVideoQuota();
     hideModeWarning();
     closeMenu();
     $('message-input').focus();
   }
   $('image-toggle').addEventListener('click', () => setMode(mode === 'Image' ? 'Agent' : 'Image'));
+  $('video-toggle').addEventListener('click', () => setMode(mode === 'Video' ? 'Agent' : 'Video'));
+  // « Modifier » sous une image : le prochain message décrit la modification à appliquer.
+  function startImageEdit(button) {
+    setMode('Agent');
+    editingImage = true;
+    const figure = button.closest('.generated-image');
+    editingImageUrl = figure?.querySelector('[data-image-open]')?.dataset.imageOpen || null;
+    document.querySelectorAll('.generated-image.is-editing').forEach((figure) => figure.classList.remove('is-editing'));
+    button.closest('.generated-image')?.classList.add('is-editing');
+    $('edit-banner').hidden = false;
+    $('message-input').placeholder = 'Décris la modification (ex. « mets le fond en bleu »)…';
+    $('message-input').focus();
+  }
+  function stopImageEdit(focus = true) {
+    editingImage = false;
+    editingImageUrl = null;
+    $('edit-banner').hidden = true;
+    document.querySelectorAll('.generated-image.is-editing').forEach((figure) => figure.classList.remove('is-editing'));
+    $('message-input').placeholder = mode === 'Image' ? 'Décris l’image à créer…' : (mode === 'Video' ? videoPlaceholder() : 'Écris à NathGPT…');
+    if (focus) $('message-input').focus();
+  }
+  $('edit-cancel').addEventListener('click', () => stopImageEdit());
   document.querySelector('.suggestions')?.addEventListener('click', (event) => {
     const button = event.target.closest('[data-suggest]');
     if (!button) return;
@@ -1078,7 +1159,7 @@
       const tone = pct === null ? '' : pct < 15 ? 'bad' : pct < 40 ? 'busy' : 'ok';
       const gauge = pct === null
         ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
-        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens left/i, 'restants'))}</small>` : ''}`;
+        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><code class="ascii-gauge ${tone}" aria-hidden="true">[${'█'.repeat(Math.round(pct / 5))}${'░'.repeat(20 - Math.round(pct / 5))}]</code><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens left/i, 'restants'))}</small>` : ''}`;
       return `<article class="muse-card">
         <header><strong>${escapeHtml(item.nom)}</strong>${item.actif ? '<span class="muse-tag">actif</span>' : ''}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}
@@ -2026,6 +2107,8 @@
     const open = event.target.closest('[data-image-open]');
     const save = event.target.closest('[data-image-save]');
     const toCricut = event.target.closest('[data-image-cricut]');
+    const edit = event.target.closest('[data-image-edit]');
+    if (edit) { event.preventDefault(); startImageEdit(edit); return; }
     if (toCricut) { event.preventDefault(); sendImageToCricut(toCricut.dataset.imageCricut, toCricut.dataset.filename); return; }
     if (save) { event.preventDefault(); saveFile(save.dataset.imageSave, save.dataset.filename).catch(() => {}); }
     else if (open) { event.preventDefault(); openViewer(open.dataset.imageOpen, open.dataset.filename); }

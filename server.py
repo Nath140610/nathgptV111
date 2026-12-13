@@ -36,6 +36,9 @@ MAX_PROMPT_CHARS = 12_000
 MAX_MESSAGES = 500
 CONVERSATION_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 IMAGE_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|webp)$")
+VIDEO_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(mp4|webm)$")
+VIDEO_TYPES = {"video/mp4": "mp4", "video/webm": "webm"}
+MAX_VIDEO_BYTES = 40 * 1024 * 1024
 JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 CRICUT_FILE_RE = re.compile(r"^(sticker_\d{2}\.png|planche_numerotee\.png)$")
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -59,7 +62,7 @@ STATIC_FILES = {
     "voice.bundle.js": "voice.bundle.js", "ring.bundle.js": "ring.bundle.js",
     "markdown.bundle.js": "markdown.bundle.js",
     "manifest.webmanifest": "manifest.webmanifest", "sw.js": "sw.js",
-    "cricut-bot.bundle.js": "cricut-bot.bundle.js",
+    "cricut-bot.bundle.js": "cricut-bot.bundle.js", "motion.js": "motion.js",
 }
 
 
@@ -85,6 +88,7 @@ class ChatJob:
         self.events: list[tuple[str, dict]] = []
         self.answer = ""
         self.images: list[dict] = []
+        self.videos: list[dict] = []
         self.done: dict | None = None
         self.error: dict | None = None
         self.finished = False
@@ -100,6 +104,8 @@ class ChatJob:
             self.answer = data.get("text", "")
         elif kind == "image":
             self.images.append(data)
+        elif kind == "video":
+            self.videos.append(data)
         elif kind == "done":
             self.done = data
         elif kind == "error":
@@ -120,7 +126,8 @@ class ChatJob:
         return True
 
     def summary(self) -> dict:
-        return {"finished": self.finished, "answer": self.answer, "images": self.images, "done": self.done, "error": self.error}
+        return {"finished": self.finished, "answer": self.answer, "images": self.images, "videos": self.videos,
+                "done": self.done, "error": self.error}
 
 
 class RateGate:
@@ -895,6 +902,19 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if not await store.claim_conversation(account["key"], conversation_id):
             raise HTTPException(403, detail="Cette conversation appartient à un autre compte.")
         files = read_files(payload)
+        # Modification d'une image générée : l'image d'origine est jointe pour Muse.
+        edit_image = payload.get("edit_image")
+        if edit_image is not None:
+            match = re.fullmatch(r"/api/images/([a-f0-9]{32}\.(png|jpg|webp))", edit_image) if isinstance(edit_image, str) else None
+            if not match:
+                raise HTTPException(400, detail="Image à modifier invalide.")
+            name = match.group(1)
+            data = memory_images.get((account["key"], name)) or await vm_load_image(account["key"], name)
+            if data is None:
+                raise HTTPException(410, detail="Cette image a expiré (gardée 4 h) : génère-la à nouveau.")
+            mime = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[match.group(2)]
+            files = [*files, {"filename": f"image_a_modifier.{match.group(2)}", "mime_type": mime,
+                              "base64": base64.b64encode(data).decode("ascii")}][:MAX_FILES]
         request_id = payload.get("request_id")
         if request_id is None:
             request_id = uuid.uuid4().hex
@@ -903,9 +923,18 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if not client.token:
             raise HTTPException(503, detail="NathGPT API n'est pas configurée sur ce serveur.")
         prune_jobs()
+        video_task = payload.get("mode") == "Video"
+        if video_task:
+            if files:
+                raise HTTPException(400, detail="La vidéo ne prend pas de fichier joint.")
+            quota = await video_quota(account["key"])
+            if quota is not None and quota.get("left", 1) <= 0:
+                raise HTTPException(429, detail="Tu as déjà généré ta vidéo aujourd’hui (1 par jour). Reviens demain.")
         await gate.acquire(sid, client_ip(request))
         try:
-            http_client, upstream = await client.open_stream(prompt, conversation_id, image=payload.get("mode") == "Image", files=files)
+            http_client, upstream = await client.open_stream(
+                prompt, conversation_id, image=payload.get("mode") == "Image", files=files,
+                video_owner=image_folder(account["key"]) if video_task else None)
         except UpstreamStatusError as error:
             await gate.release(sid)
             raise upstream_error(error.status_code) from None
@@ -945,6 +974,28 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 remember_image(account["key"], name, raw)
             return {"url": f"/api/images/{name}", "mime_type": mime_type, "filename": data.get("filename") or name}
 
+        async def store_video(data: dict) -> dict | None:
+            """Enregistre la vidéo sur la VM (1 h seulement) et renvoie un lien court."""
+            try:
+                raw = base64.b64decode(data.get("base64", ""), validate=True)
+            except (binascii.Error, ValueError):
+                return None
+            if not raw or len(raw) > MAX_VIDEO_BYTES:
+                return None
+            if raw[4:8] == b"ftyp":
+                mime_type = "video/mp4"
+            elif raw[:4] == b"\x1aE\xdf\xa3":
+                mime_type = "video/webm"
+            else:
+                return None
+            name = f"{uuid.uuid4().hex}.{VIDEO_TYPES[mime_type]}"
+            try:
+                await vm_save_image(account["key"], name, raw)
+            except StoreError as error:
+                LOG.error("Vidéo non enregistrée sur la VM (%s)", error)
+                return None
+            return {"url": f"/api/videos/{name}", "mime_type": mime_type, "filename": data.get("filename") or name}
+
         job = ChatJob(conversation_id)
         jobs[(account["key"], request_id)] = job
 
@@ -961,7 +1012,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 return done
 
             try:
-                async with asyncio.timeout(360):
+                async with asyncio.timeout(720 if video_task else 360):
                     async for kind, data in client.events(upstream):
                         if kind == "delta":
                             answer += data.get("text", "")
@@ -973,6 +1024,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                 job.add("error", {"code": "image_error", "message": "L’image reçue est invalide."})
                                 return
                             image_total = await charge_images(account["key"], 1) or image_total
+                        elif kind == "video":
+                            data = await store_video(data)
+                            if data is None:
+                                job.add("error", {"code": "video_error", "message": "La vidéo reçue est invalide."})
+                                return
                         elif kind == "done":
                             data = await finish_usage(data)
                         job.add(kind, data)
@@ -1029,6 +1085,47 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         except (httpx.HTTPError, ValueError):
             cancelled = False
         return {"ok": True, "cancelled": cancelled}
+
+    async def video_quota(account_key: str) -> dict | None:
+        try:
+            response = await client.admin("GET", "/video/quota", params={"owner": image_folder(account_key)}, read_timeout=10)
+        except httpx.HTTPError:
+            return None
+        return response.json() if response.status_code == 200 else None
+
+    @app.get("/api/video/quota")
+    async def video_quota_route(request: Request):
+        account = await current_account(request)
+        quota = await video_quota(account["key"])
+        if quota is None:
+            return {"ok": False, "left": None, "limit": 1}
+        return {"ok": True, "left": quota.get("left"), "limit": quota.get("limit"), "ttl": quota.get("ttl")}
+
+    @app.get("/api/videos/{name}")
+    async def video_file(name: str, request: Request):
+        """Vidéo gardée 1 h sur la VM ; gère les requêtes Range (lecture sur iPhone)."""
+        account = await current_account(request)
+        match = VIDEO_NAME_RE.fullmatch(name)
+        if not match:
+            raise HTTPException(404)
+        data = await vm_load_image(account["key"], name)
+        if data is None:
+            raise HTTPException(404, detail="Vidéo expirée (gardée 1 h).")
+        media_type = "video/mp4" if match.group(1) == "mp4" else "video/webm"
+        headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+        size = len(data)
+        wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers.get("range", "").strip())
+        if wanted and (wanted.group(1) or wanted.group(2)):
+            if wanted.group(1):
+                start = int(wanted.group(1))
+                end = min(int(wanted.group(2)) if wanted.group(2) else size - 1, size - 1)
+            else:
+                start, end = max(0, size - int(wanted.group(2))), size - 1
+            if start > end or start >= size:
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+            return Response(data[start:end + 1], status_code=206, media_type=media_type,
+                            headers={**headers, "Content-Range": f"bytes {start}-{end}/{size}"})
+        return Response(data, media_type=media_type, headers=headers)
 
     @app.get("/api/chat/result/{request_id}")
     async def chat_result(request_id: str, request: Request):
