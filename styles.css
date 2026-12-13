@@ -666,3 +666,33 @@ body{background:var(--bg)}
 .muse-reset:hover{background:#ffffff0a}
 .admin-empty{margin:0;color:var(--muted);font-size:13px}
 @media(max-width:700px){.usage-wrap{display:none}.composer-right{gap:6px}.suggestions{padding:0 8px}.suggestions button{font-size:12.5px}.image-toggle span:last-child{display:none}.image-toggle{padding:0 10px}}
+
+/* Formulaire « Planche de stickers » */
+.sticker-dialog{border:0;padding:0;background:transparent;color:var(--text);max-width:min(640px,calc(100vw - 24px));width:100%;max-height:calc(100dvh - 24px)}
+.sticker-dialog::backdrop{background:#000000a6;backdrop-filter:blur(3px)}
+.sticker-sheet{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;padding:20px;border:1px solid var(--line-strong);border-radius:22px;background:#16171b;box-shadow:0 30px 80px #000a;max-height:calc(100dvh - 24px);overflow-y:auto}
+.sticker-head{grid-column:1/-1;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.sticker-head h2{margin:0;font-size:19px;letter-spacing:-.02em}
+.sticker-head p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.sticker-wide{grid-column:1/-1}
+.sticker-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.sticker-field>span{color:#c6c7cf;font-size:12.5px;font-weight:600}
+.sticker-field small{color:var(--faint);font-weight:400}
+.sticker-field input[type=text],.sticker-field textarea{width:100%;border:1px solid var(--line-strong);background:#0f1013;color:var(--text);border-radius:12px;padding:10px 12px;font-size:14px;outline:none;resize:vertical;font-family:inherit}
+.sticker-field input[type=text]:focus,.sticker-field textarea:focus{border-color:#8fb4ff80}
+.sticker-field textarea{color:#cfd6ea;line-height:1.5}
+.sticker-chips{display:flex;flex-wrap:wrap;gap:6px}
+.sticker-chips button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-strong);background:transparent;color:#c8c9d1;border-radius:999px;padding:7px 12px;font-size:13px}
+.sticker-chips button:hover{background:#ffffff0a}
+.sticker-chips button.is-on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.swatch{width:14px;height:14px;border-radius:50%;border:1px solid #ffffff40;display:inline-block}
+.swatch.is-checker{background:conic-gradient(#bbb 25%,#fff 0 50%,#bbb 0 75%,#fff 0) 0 0/8px 8px}
+.sticker-toggles{display:flex;flex-direction:column;gap:8px;color:#d0d1d8;font-size:13.5px}
+.sticker-toggles label{display:flex;align-items:center;gap:9px}
+.sticker-toggles input{width:17px;height:17px;accent-color:var(--accent)}
+.sticker-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:2px}
+.sticker-primary{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:12px;padding:11px 16px;background:var(--text);color:#111;font-weight:600;font-size:14px}
+.sticker-primary:hover{background:#fff}
+.sticker-secondary{border:1px solid var(--line-strong);border-radius:12px;padding:11px 14px;background:transparent;color:#c8c9d1;font-size:13.5px}
+.sticker-secondary:hover{background:#ffffff0a}
+@media(max-width:560px){.sticker-sheet{grid-template-columns:1fr;padding:16px}.sticker-actions{flex-direction:column-reverse}.sticker-actions button{justify-content:center}}

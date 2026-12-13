@@ -580,15 +580,84 @@
     }
     renderWorkspace();
   }
-  async function sendMessage() {
+  // ----- Planche de stickers : formulaire avant l'envoi à Muse -----
+  const normalizeText = (value) => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const isStickerRequest = (value) => /\b(?:st[iy]c?k?k?ers?|stikers?|autocollants?|planches? de)\b/.test(normalizeText(value));
+  function stickerTheme(prompt) {
+    const text = String(prompt).trim();
+    // On garde l'article : « de la Ligue… » → « la Ligue… », « du foot » reste « du foot ».
+    const theme = text.match(/th[eè]me\s*:?\s*(?:de\s+(?=la\s|l['’]))?(.+)$/i);
+    if (theme) return theme[1].replace(/[.!?\s]+$/, '');
+    return text
+      .replace(/^\s*(?:\/image\s+)?(?:stp|svp|ok|alors)?[\s,]*(?:peux[- ]tu|tu peux)?\s*(?:g[ée]n[èeé]re[rz]?|cr[ée]e[rz]?|fais|faire|dessine[rz]?|fabrique[rz]?|r[ée]alise[rz]?)?\s*(?:-?moi)?\s*/i, '')
+      .replace(/^(?:une?|des|la|les)?\s*(?:planches?\s+(?:de|d['’])\s*)?(?:st[iy]c?k?k?ers?|stikers?|autocollants?)\s*(?:sur|avec|de|du|des|pour|style\s+\S+)?\s*/i, '')
+      .replace(/[.!?\s]+$/, '') || text;
+  }
+  const stickerChoice = (group) => document.querySelector(`#sticker-form [data-group="${group}"] .is-on`)?.dataset.value || '';
+  function buildStickerPrompt() {
+    const theme = $('sticker-theme').value.trim() || 'ton choix';
+    let background = stickerChoice('background');
+    if (background === 'custom') background = `de couleur ${$('sticker-color').value}`;
+    else if (background === 'transparent') background = 'transparent (PNG sans fond)';
+    const parts = [`Génère une planche de stickers style ${stickerChoice('style')} fond ${background} format ${stickerChoice('format')} ${stickerChoice('orientation')}`,
+      `avec ${stickerChoice('count')} stickers bien séparés`, 'propre'];
+    if ($('sticker-outline').checked) parts.push('avec un contour blanc autour de chaque sticker');
+    if ($('sticker-cricut').checked) parts.push('et prête à découper avec une Cricut');
+    const liaison = /^(?:du|des|de|d['’])(?:\s|$)/i.test(theme) || /^d['’]/i.test(theme) ? 'sur le thème' : 'sur le thème de';
+    let prompt = `${parts.join(', ')} ${liaison} ${theme}.`;
+    const extra = $('sticker-extra').value.trim();
+    if (extra) prompt += ` Détails : ${extra}.`;
+    return prompt;
+  }
+  let stickerPreviewEdited = false;
+  function refreshStickerPreview() { if (!stickerPreviewEdited) $('sticker-preview').value = buildStickerPrompt(); }
+  function openStickerForm(prompt) {
+    stickerPreviewEdited = false;
+    $('sticker-theme').value = stickerTheme(prompt);
+    $('sticker-extra').value = '';
+    refreshStickerPreview();
+    $('sticker-dialog').showModal();
+    $('sticker-theme').focus();
+  }
+  $('sticker-form').addEventListener('click', (event) => {
+    const chip = event.target.closest('.sticker-chips button');
+    if (chip) {
+      chip.parentElement.querySelectorAll('button').forEach((button) => button.classList.toggle('is-on', button === chip));
+      if (chip.dataset.value === 'custom') $('sticker-color').click();
+      refreshStickerPreview();
+    }
+    if (event.target.closest('[data-sticker-cancel]')) $('sticker-dialog').close();
+    if (event.target.closest('[data-sticker-raw]')) { $('sticker-dialog').close(); sendMessage({ skipStickerForm: true }); }
+  });
+  $('sticker-form').addEventListener('input', (event) => {
+    if (event.target.id === 'sticker-preview') { stickerPreviewEdited = true; return; }
+    if (event.target.id === 'sticker-color') $('sticker-swatch').style.background = event.target.value;
+    refreshStickerPreview();
+  });
+  $('sticker-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const finalPrompt = $('sticker-preview').value.trim() || buildStickerPrompt();
+    $('sticker-dialog').close();
+    const input = $('message-input');
+    input.value = finalPrompt;
+    input.dispatchEvent(new Event('input'));
+    sendMessage({ skipStickerForm: true, forceImage: true });
+  });
+
+  async function sendMessage(options = {}) {
     const content = $('message-input').value.trim();
     if (!content || pendingRequest || preparingFiles) return;
     hideModeWarning();
+    // Planche de stickers demandée en mode image : formulaire de réglages d'abord.
+    if (!options.skipStickerForm && (mode === 'Image' || classifyPrompt(content).image) && isStickerRequest(content)) {
+      openStickerForm(content);
+      return;
+    }
     const accountKey = account.key;
     const now = Date.now();
     const id = activeId || newId();
     // Image : bouton « Image » activé, ou demande d'image détectée dans le message.
-    const imageTask = mode === 'Image' || classifyPrompt(content).image;
+    const imageTask = Boolean(options.forceImage) || mode === 'Image' || classifyPrompt(content).image;
     const sending = attachments;
     let files;
     preparingFiles = true;
