@@ -696,3 +696,7 @@ body{background:var(--bg)}
 .sticker-secondary{border:1px solid var(--line-strong);border-radius:12px;padding:11px 14px;background:transparent;color:#c8c9d1;font-size:13.5px}
 .sticker-secondary:hover{background:#ffffff0a}
 @media(max-width:560px){.sticker-sheet{grid-template-columns:1fr;padding:16px}.sticker-actions{flex-direction:column-reverse}.sticker-actions button{justify-content:center}}
+
+.image-actions{position:absolute;right:10px;bottom:10px;display:flex;gap:6px}
+.image-actions .image-download{position:static}
+.image-cricut svg{transform:none}

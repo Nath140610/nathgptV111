@@ -495,7 +495,7 @@
   function renderImages(message) {
     const images = safeImages(message);
     if (!images.length) return '';
-    return `<div class="message-images">${images.map((image, index) => `<figure class="generated-image"><button type="button" class="image-open" data-image-open="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}" aria-label="Agrandir l’image ${index + 1}"><img src="${escapeHtml(image.url)}" alt="Image générée ${index + 1}" loading="lazy"></button><button type="button" class="image-download" data-image-save="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('arrow-up', 14)} Télécharger</button></figure>`).join('')}<p class="image-ttl">Image gardée 4 h : télécharge-la pour la conserver.</p></div>`;
+    return `<div class="message-images">${images.map((image, index) => `<figure class="generated-image"><button type="button" class="image-open" data-image-open="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}" aria-label="Agrandir l’image ${index + 1}"><img src="${escapeHtml(image.url)}" alt="Image générée ${index + 1}" loading="lazy"></button><span class="image-actions">${account?.cricut ? `<button type="button" class="image-download image-cricut" data-image-cricut="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('scissors', 14)} Cricut</button>` : ''}<button type="button" class="image-download" data-image-save="${escapeHtml(image.url)}" data-filename="${escapeHtml(image.filename || `nathgpt-${index + 1}.png`)}">${icon('arrow-up', 14)} Télécharger</button></span></figure>`).join('')}<p class="image-ttl">Image gardée 4 h : télécharge-la pour la conserver.</p></div>`;
   }
   // Images de plus d'un jour : supprimées du serveur, on affiche un encart à la place d'une image cassée.
   document.addEventListener('error', (event) => {
@@ -600,13 +600,15 @@
     if (background === 'custom') background = `de couleur ${$('sticker-color').value}`;
     else if (background === 'transparent') background = 'transparent (PNG sans fond)';
     const parts = [`Génère une planche de stickers style ${stickerChoice('style')} fond ${background} format ${stickerChoice('format')} ${stickerChoice('orientation')}`,
-      `avec ${stickerChoice('count')} stickers bien séparés`, 'propre'];
-    if ($('sticker-outline').checked) parts.push('avec un contour blanc autour de chaque sticker');
+      `avec ${stickerChoice('count')} stickers`, 'propre'];
+    if ($('sticker-outline').checked) parts.push('avec un contour blanc net autour de chaque sticker');
     if ($('sticker-cricut').checked) parts.push('et prête à découper avec une Cricut');
     const liaison = /^(?:du|des|de|d['’])(?:\s|$)/i.test(theme) || /^d['’]/i.test(theme) ? 'sur le thème' : 'sur le thème de';
     let prompt = `${parts.join(', ')} ${liaison} ${theme}.`;
     const extra = $('sticker-extra').value.trim();
     if (extra) prompt += ` Détails : ${extra}.`;
+    if ($('sticker-separate').checked) prompt += ' Les stickers doivent être bien séparés les uns des autres, avec un espace vide régulier entre chacun : aucun sticker ne touche ni ne chevauche un autre, et rien n’est dessiné sur le fond entre eux (pas de décor, pas de motif, pas d’ombre).';
+    if ($('sticker-natural').checked) prompt += ' Évite le rendu « fait par une IA » : pas d’effet trop lisse, brillant ou plastique, pas de dégradés exagérés, pas de lueurs, pas de texte inventé ou déformé ; un vrai style d’illustrateur, dessiné à la main, avec des couleurs naturelles et cohérentes sur toute la planche.';
     return prompt;
   }
   let stickerPreviewEdited = false;
@@ -1541,10 +1543,7 @@
       return { blob, type: 'image/jpeg' };
     } finally { URL.revokeObjectURL(url); }
   }
-  $('cricut-input').addEventListener('change', (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
+  function useCricutFile(file) {
     if (!file.type.startsWith('image/')) { cricutNote = 'Il me faut une image (photo de ta planche de stickers).'; renderCricut(); return; }
     cricutFile = file;
     cricutNote = '';
@@ -1554,7 +1553,26 @@
     preview.hidden = false;
     $('cricut-drop-text').hidden = true;
     renderCricut();
+  }
+  $('cricut-input').addEventListener('change', (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) useCricutFile(file);
   });
+  // Image générée (ex. planche Muse) → mode Cricut, prête à être découpée.
+  async function sendImageToCricut(url, filename) {
+    openCricut();
+    cricutWantsNew = true;
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      useCricutFile(new File([blob], filename || 'planche.png', { type: blob.type || 'image/png' }));
+    } catch {
+      cricutNote = 'Impossible de récupérer cette image (elle n’est gardée que 4 h).';
+      renderCricut();
+    }
+  }
   // Envoi à la VM : Cricutastrophe sort de sa case, se glisse sous la planche et la pousse vers le haut.
   // La planche (en taille réelle) se transforme en 0 et 1 aux couleurs de l'image, qui filent dans
   // un Dynamic Island en haut de l'écran : il les avale, affiche la progression, puis « Planche reçue ».
@@ -2007,6 +2025,8 @@
   $('messages').addEventListener('click', (event) => {
     const open = event.target.closest('[data-image-open]');
     const save = event.target.closest('[data-image-save]');
+    const toCricut = event.target.closest('[data-image-cricut]');
+    if (toCricut) { event.preventDefault(); sendImageToCricut(toCricut.dataset.imageCricut, toCricut.dataset.filename); return; }
     if (save) { event.preventDefault(); saveFile(save.dataset.imageSave, save.dataset.filename).catch(() => {}); }
     else if (open) { event.preventDefault(); openViewer(open.dataset.imageOpen, open.dataset.filename); }
   });
