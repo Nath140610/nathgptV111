@@ -859,3 +859,20 @@ button{-webkit-tap-highlight-color:transparent}
 .generated-image:hover img{transform:none}
 .chat-row:hover{transform:none}
 .suggestions button{animation:nx-rise .4s var(--out) both}
+
+/* Admin : compte Muse épinglé, vidéos par personne */
+.muse-pin{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 12px}
+.muse-pin>span{color:#8fa596;font-size:12px}
+.muse-pin>span::before{content:"> "}
+.admin-videos{display:flex;flex-direction:column;gap:12px;margin-top:16px;padding:16px;border:1px dashed var(--term-faint);border-radius:4px;background:#0c100d}
+.video-current{margin:0;color:#cfe3d5;font-size:13px}
+.video-current::before{content:"$ ";color:var(--term-dim)}
+.video-number input{width:120px;font-family:var(--mono);background:#0f1411;border:1px solid var(--term-faint);border-radius:4px;color:#e6efe8;padding:8px 10px;font-size:14px}
+.video-save{align-self:flex-start;font-family:var(--mono);border:1px solid var(--term-dim);border-radius:4px;background:#0f1411;color:var(--term);padding:8px 14px;font-size:13px}
+.video-save::before{content:"[ "}.video-save::after{content:" ]"}
+.video-save:disabled{opacity:.5}
+.video-custom{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.video-custom li{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid #ffffff08;color:#b7c6bc}
+.video-custom li::before{content:"├─ ";color:var(--term-dim)}
+.video-custom li span{margin-right:auto}
+.video-custom code{color:var(--term);font-family:var(--mono)}

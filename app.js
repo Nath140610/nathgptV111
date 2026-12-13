@@ -1004,17 +1004,22 @@
     for (const name of ['profile']) { $(`${name}-menu`).hidden = true; $(`${name}-button`).setAttribute('aria-expanded', 'false'); }
   }
   let videoLeft = null;
+  let videoQuota = { limit: 1, unlimited: false };
   function videoPlaceholder() {
-    if (videoLeft === 0) return 'Vidéo du jour déjà utilisée : reviens demain';
-    return `Décris la vidéo à créer… (1 par jour${videoLeft === 1 ? ', elle est dispo' : ''})`;
+    if (videoQuota.unlimited) return 'Décris la vidéo à créer… (illimité pour toi)';
+    if (videoLeft === 0) return 'Vidéos du jour déjà utilisées : reviens demain';
+    const limit = videoQuota.limit || 1;
+    if (limit === 1) return `Décris la vidéo à créer… (1 par jour${videoLeft === 1 ? ', elle est dispo' : ''})`;
+    return `Décris la vidéo à créer… (${limit} par jour${typeof videoLeft === 'number' ? `, il en reste ${videoLeft}` : ''})`;
   }
   async function refreshVideoQuota() {
     try {
       const quota = await api('/api/video/quota');
       videoLeft = typeof quota.left === 'number' ? quota.left : null;
+      videoQuota = { limit: typeof quota.limit === 'number' ? quota.limit : 1, unlimited: Boolean(quota.unlimited) };
     } catch { videoLeft = null; }
     $('video-toggle').dataset.left = videoLeft === null ? '' : String(videoLeft);
-    $('video-toggle').title = videoLeft === 0 ? 'Vidéo du jour déjà utilisée' : 'Créer une vidéo avec Muse (1 par jour)';
+    $('video-toggle').title = videoQuota.unlimited ? 'Créer une vidéo avec Muse (illimité)' : (videoLeft === 0 ? 'Vidéos du jour déjà utilisées' : `Créer une vidéo avec Muse (${videoQuota.limit} par jour)`);
     if (mode === 'Video') $('message-input').placeholder = videoPlaceholder();
   }
   function setMode(next) {
@@ -1148,6 +1153,9 @@
   }
   function renderMuse(data) {
     const accounts = data.accounts || [];
+    const pinned = data.pinned || null;
+    $('muse-pin').innerHTML = [['', 'Auto'], ...accounts.filter((item) => item.valide !== false || item.nom === pinned).map((item) => [item.nom, item.nom])]
+      .map(([name, label]) => `<button type="button" data-muse-pin="${escapeHtml(name)}" class="${(pinned || '') === name ? 'is-active' : ''}">${escapeHtml(label)}</button>`).join('');
     $('muse-meta').textContent = `Modèle ${data.model || 'NGT2'} · alternance ${data.rotation === 'requete' ? 'à chaque message' : data.rotation === 'aucune' ? 'désactivée' : 'par conversation'}`;
     if (!accounts.length) {
       $('muse-accounts').innerHTML = '<p class="admin-empty">Aucun compte Muse. Ajoute-en un avec <strong>08_CONNEXION_MUSE.bat</strong> sur ton PC.</p>';
@@ -1161,7 +1169,7 @@
         ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
         : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><code class="ascii-gauge ${tone}" aria-hidden="true">[${'█'.repeat(Math.round(pct / 5))}${'░'.repeat(20 - Math.round(pct / 5))}]</code><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens left/i, 'restants'))}</small>` : ''}`;
       return `<article class="muse-card">
-        <header><strong>${escapeHtml(item.nom)}</strong>${item.actif ? '<span class="muse-tag">actif</span>' : ''}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
+        <header><strong>${escapeHtml(item.nom)}</strong>${item.epingle ? '<span class="muse-tag">épinglé</span>' : (item.actif ? '<span class="muse-tag">actif</span>' : '')}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}
         <dl><div><dt>Aujourd’hui</dt><dd>${item.messages_jour} msg · ${item.images_jour} img</dd></div><div><dt>Semaine</dt><dd>${item.messages_semaine} msg · ${item.images_semaine} img</dd></div><div><dt>Total</dt><dd>${item.messages_total} msg</dd></div><div><dt>Dernier usage</dt><dd>${escapeHtml(formatAgo(item.dernier))}</dd></div></dl>
         ${item.limite_atteinte ? `<p class="muse-limit">${escapeHtml(item.limite?.texte || 'Muse a signalé une limite atteinte.')}</p><button type="button" class="muse-reset" data-muse-reset="${escapeHtml(item.nom)}">Remettre dans la rotation</button>` : ''}
@@ -1170,6 +1178,7 @@
     }).join('');
   }
   async function refreshMuse() {
+    if (!videoAccounts.length) refreshVideos();
     try { renderMuse(await api('/api/admin/muse')); }
     catch (error) { $('muse-accounts').innerHTML = `<p class="admin-empty">Quota indisponible : ${escapeHtml(error.message)}</p>`; }
   }
@@ -1180,6 +1189,79 @@
     try { await api(`/api/admin/muse/${encodeURIComponent(button.dataset.museReset)}/reset`, { method: 'POST' }); await refreshMuse(); }
     catch (error) { adminMessage(error.message, 'is-error'); button.disabled = false; }
   });
+  $('muse-pin').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-muse-pin]');
+    if (!button || button.classList.contains('is-active')) return;
+    const name = button.dataset.musePin || null;
+    $('muse-pin').querySelectorAll('button').forEach((item) => item.classList.toggle('is-active', item === button));
+    try {
+      await api('/api/admin/muse/pin', { method: 'POST', body: JSON.stringify({ name }) });
+      adminMessage(name ? `Toutes les demandes passent maintenant par ${name}.` : 'Alternance automatique entre les comptes Muse.', '');
+      await refreshMuse();
+    } catch (error) { adminMessage(error.message, 'is-error'); await refreshMuse(); }
+  });
+
+  // ----- Vidéos par personne -----
+  let videoAccounts = [];
+  let videoDefault = 1;
+  const videoLimitText = (limit) => (limit < 0 ? 'illimité' : `${limit} vidéo${limit > 1 ? 's' : ''} par jour`);
+  function renderVideoCurrent() {
+    const item = videoAccounts.find((entry) => entry.key === $('video-account').value);
+    if (!item) { $('video-current').textContent = ''; return; }
+    $('video-current').textContent = `${videoLimitText(item.limit)}${item.custom ? '' : ' (par défaut)'} · ${item.used} faite${item.used > 1 ? 's' : ''} aujourd’hui`;
+    const kind = !item.custom ? 'default' : item.limit < 0 ? 'unlimited' : 'number';
+    $('video-kind').querySelectorAll('button').forEach((button) => button.classList.toggle('is-active', button.dataset.kind === kind));
+    $('video-number-field').hidden = kind !== 'number';
+    if (kind === 'number') $('video-number').value = String(item.limit);
+  }
+  async function refreshVideos() {
+    try {
+      const data = await api('/api/admin/videos');
+      videoAccounts = data.accounts || [];
+      videoDefault = data.default ?? 1;
+      const current = $('video-account').value;
+      $('video-account').innerHTML = videoAccounts.map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.pseudo)}</option>`).join('');
+      if (videoAccounts.some((item) => item.key === current)) $('video-account').value = current;
+      const custom = videoAccounts.filter((item) => item.custom);
+      $('video-custom').innerHTML = custom.length
+        ? custom.map((item) => `<li><span>${escapeHtml(item.pseudo)}</span><code>${escapeHtml(videoLimitText(item.limit))}</code></li>`).join('')
+        : `<li class="admin-empty">Tout le monde : ${escapeHtml(videoLimitText(videoDefault))}</li>`;
+      renderVideoCurrent();
+    } catch (error) { $('video-current').textContent = error.message; }
+  }
+  $('video-account').addEventListener('change', renderVideoCurrent);
+  $('video-kind').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-kind]');
+    if (!button) return;
+    $('video-kind').querySelectorAll('button').forEach((item) => item.classList.toggle('is-active', item === button));
+    $('video-number-field').hidden = button.dataset.kind !== 'number';
+    if (button.dataset.kind === 'number') $('video-number').focus();
+  });
+  $('video-save').addEventListener('click', async () => {
+    const key = $('video-account').value;
+    const kind = $('video-kind').querySelector('.is-active')?.dataset.kind || 'default';
+    let limit = null;
+    if (kind === 'unlimited') limit = -1;
+    if (kind === 'number') {
+      limit = Number.parseInt($('video-number').value, 10);
+      if (!Number.isInteger(limit) || limit < 0 || limit > 1000) { showVideoMessage('Entre un nombre de 0 à 1000.', 'is-error'); return; }
+    }
+    $('video-save').disabled = true;
+    try {
+      await api('/api/admin/videos', { method: 'POST', body: JSON.stringify({ account_key: key, limit }) });
+      const pseudo = videoAccounts.find((item) => item.key === key)?.pseudo || 'ce compte';
+      showVideoMessage(`${pseudo} : ${limit === null ? `limite par défaut (${videoLimitText(videoDefault)})` : videoLimitText(limit)}`, '');
+      await refreshVideos();
+    } catch (error) { showVideoMessage(error.message, 'is-error'); }
+    finally { $('video-save').disabled = false; }
+  });
+  function showVideoMessage(text, tone) {
+    const box = $('video-message');
+    box.hidden = false;
+    box.textContent = text;
+    box.className = `admin-message ${tone}`;
+  }
+
   $('muse-refresh').addEventListener('click', async () => {
     const button = $('muse-refresh');
     button.disabled = true;

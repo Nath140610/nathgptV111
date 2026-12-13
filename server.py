@@ -511,9 +511,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         data = (await admin_upstream("GET", "/admin/muse/quota")).json()
         keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
                 "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite",
-                "plan", "reset", "bonus_restant", "bonus_utilise_pct")
+                "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle")
         accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
-        return {"ok": True, "model": client.model, "rotation": data.get("rotation"),
+        return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
                 "pause_hours": data.get("pause_limite_heures"), "accounts": accounts}
 
     @app.post("/api/admin/muse/refresh")
@@ -530,6 +530,46 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if response.status_code >= 400:
             raise HTTPException(502, detail="Lecture du quota Muse impossible.")
         return {"ok": True, "read": response.json().get("lu") is True}
+
+    @app.post("/api/admin/muse/pin")
+    async def admin_muse_pin(request: Request):
+        """Compte Muse imposé (toutes les demandes passent par lui) ; name=null : alternance automatique."""
+        check_origin(request)
+        await admin_account(request)
+        payload = await read_json_body(request, 1024)
+        name = payload.get("name")
+        if name is not None and (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name)):
+            raise HTTPException(400, detail="Compte invalide.")
+        await admin_upstream("POST", "/admin/muse/pin", {"nom": name})
+        return {"ok": True, "pinned": name}
+
+    # ----- Limite de vidéos par personne (stockée sur la VM, par empreinte de compte) -----
+    @app.get("/api/admin/videos")
+    async def admin_videos(request: Request):
+        await admin_account(request)
+        data = (await admin_upstream("GET", "/admin/video/limits")).json()
+        default = int(data.get("default") or 1)
+        per_owner = data.get("accounts") or {}
+        accounts = []
+        for item in await store.list_accounts():
+            info = per_owner.get(image_folder(item["key"])) or {}
+            accounts.append({"key": item["key"], "pseudo": item["pseudo"], "limit": info.get("limit", default),
+                             "used": info.get("used", 0), "custom": bool(info.get("custom"))})
+        return {"ok": True, "default": default, "accounts": accounts}
+
+    @app.post("/api/admin/videos")
+    async def admin_videos_set(request: Request):
+        """limit : nombre par jour, -1 = illimité, null = limite par défaut."""
+        check_origin(request)
+        await admin_account(request)
+        payload = await read_json_body(request, 1024)
+        key, limit = payload.get("account_key"), payload.get("limit")
+        if not isinstance(key, str) or not await store.get_account(key):
+            raise HTTPException(404, detail="Compte introuvable.")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not -1 <= limit <= 1000):
+            raise HTTPException(400, detail="Limite invalide : un nombre de 0 à 1000, ou illimité.")
+        result = (await admin_upstream("POST", "/admin/video/limit", {"owner": image_folder(key), "limit": limit})).json()
+        return {"ok": True, "limit": result.get("limit"), "left": result.get("left")}
 
     @app.post("/api/admin/muse/{name}/reset")
     async def admin_muse_reset(name: str, request: Request):
@@ -928,8 +968,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             if files:
                 raise HTTPException(400, detail="La vidéo ne prend pas de fichier joint.")
             quota = await video_quota(account["key"])
-            if quota is not None and quota.get("left", 1) <= 0:
-                raise HTTPException(429, detail="Tu as déjà généré ta vidéo aujourd’hui (1 par jour). Reviens demain.")
+            left, limit = (quota or {}).get("left"), (quota or {}).get("limit")
+            if isinstance(left, int) and left <= 0:   # left absent (None) = illimité
+                plural = "s" if isinstance(limit, int) and limit > 1 else ""
+                raise HTTPException(429, detail=f"Tu as déjà utilisé tes vidéos du jour ({limit} vidéo{plural} par jour). Reviens demain.")
         await gate.acquire(sid, client_ip(request))
         try:
             http_client, upstream = await client.open_stream(
@@ -1099,7 +1141,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         quota = await video_quota(account["key"])
         if quota is None:
             return {"ok": False, "left": None, "limit": 1}
-        return {"ok": True, "left": quota.get("left"), "limit": quota.get("limit"), "ttl": quota.get("ttl")}
+        return {"ok": True, "left": quota.get("left"), "limit": quota.get("limit"), "ttl": quota.get("ttl"),
+                "unlimited": bool(quota.get("unlimited")) or (isinstance(quota.get("limit"), int) and quota["limit"] < 0)}
 
     @app.get("/api/videos/{name}")
     async def video_file(name: str, request: Request):

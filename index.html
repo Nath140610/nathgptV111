@@ -120,7 +120,18 @@
       <p id="admin-message" class="admin-message" hidden></p>
       <section class="admin-muse" aria-labelledby="muse-title">
         <div class="admin-muse-head"><h3 id="muse-title">Quota Muse</h3><small id="muse-meta"></small><button id="muse-refresh" type="button" class="muse-reset"><span data-icon="refresh" data-size="14"></span> Lire la jauge</button></div>
+        <div class="muse-pin"><span>Compte utilisé</span><div id="muse-pin" class="admin-segment" role="radiogroup" aria-label="Compte Muse utilisé"></div></div>
         <div id="muse-accounts" class="muse-accounts"><p class="admin-empty">Chargement…</p></div>
+      </section>
+      <section class="admin-videos" aria-labelledby="videos-title">
+        <h3 id="videos-title">Vidéos par personne</h3>
+        <label class="roles-field"><span>Compte</span><select id="video-account"></select></label>
+        <p id="video-current" class="video-current"></p>
+        <div id="video-kind" class="admin-segment" role="radiogroup" aria-label="Limite de vidéos"><button type="button" data-kind="default" class="is-active">Par défaut</button><button type="button" data-kind="number">Par jour</button><button type="button" data-kind="unlimited">Illimité</button></div>
+        <label id="video-number-field" class="roles-field video-number" hidden><span>Vidéos par jour</span><input id="video-number" type="number" min="0" max="1000" step="1" value="6" inputmode="numeric"></label>
+        <button id="video-save" type="button" class="video-save">Enregistrer</button>
+        <p id="video-message" class="admin-message" hidden></p>
+        <ul id="video-custom" class="video-custom"></ul>
       </section>
       <section class="admin-roles" aria-labelledby="roles-title">
         <h3 id="roles-title">Rôles</h3>

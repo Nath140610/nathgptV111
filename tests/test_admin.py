@@ -176,3 +176,44 @@ def test_head_pour_les_moniteurs(tmp_path):
     with TestClient(app) as client:
         assert client.head("/").status_code == 200
         assert client.head("/health").status_code == 200
+
+
+def test_admin_videos_et_epinglage(tmp_path):
+    """Admin : limite de vidéos par personne (nombre, illimité, défaut) et compte Muse épinglé."""
+    import asyncio
+    import httpx
+    from server import Settings, create_app
+    from services.store import image_folder
+    sent = []
+
+    def vm(request: httpx.Request):
+        body = json.loads(request.content or b'{}')
+        sent.append((request.url.path, body))
+        if request.url.path == '/admin/video/limits':
+            return httpx.Response(200, json={'ok': True, 'default': 1, 'accounts': {}})
+        if request.url.path == '/admin/video/limit':
+            return httpx.Response(200, json={'ok': True, 'limit': body['limit'] if body['limit'] is not None else 1, 'left': None})
+        if request.url.path == '/admin/muse/pin':
+            return httpx.Response(200, json={'ok': True, 'epingle': body['nom']})
+        return httpx.Response(404)
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            await client.post('/api/auth/signup', json={'pseudo': 'admin', 'password': 'motdepasse1'})
+            assert (await client.get('/api/admin/videos')).status_code == 403
+            await app.state.store.set_role('admin', 'is_admin', True)
+            data = (await client.get('/api/admin/videos')).json()
+            assert data['default'] == 1 and data['accounts'][0]['pseudo'] == 'admin' and data['accounts'][0]['limit'] == 1
+            for limit in (6, -1, None):
+                r = await client.post('/api/admin/videos', json={'account_key': 'admin', 'limit': limit})
+                assert r.status_code == 200
+                assert sent[-1] == ('/admin/video/limit', {'owner': image_folder('admin'), 'limit': limit})
+            assert (await client.post('/api/admin/videos', json={'account_key': 'admin', 'limit': 5000})).status_code == 400
+            assert (await client.post('/api/admin/videos', json={'account_key': 'inconnu', 'limit': 2})).status_code == 404
+            assert (await client.post('/api/admin/muse/pin', json={'name': 'compte2'})).json()['pinned'] == 'compte2'
+            assert sent[-1] == ('/admin/muse/pin', {'nom': 'compte2'})
+            assert (await client.post('/api/admin/muse/pin', json={'name': None})).status_code == 200
+            assert (await client.post('/api/admin/muse/pin', json={'name': 'a b'})).status_code == 400
+    asyncio.run(run())
