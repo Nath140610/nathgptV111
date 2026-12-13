@@ -74,6 +74,7 @@ class Settings:
     vapid_public: str = ""
     vapid_private: str = ""
     vapid_subject: str = ""
+    model: str = "NGT2"
 
 
 class ChatJob:
@@ -293,6 +294,7 @@ def settings_from_env() -> Settings:
         vapid_public=os.getenv("VAPID_PUBLIC_KEY", "").strip(),
         vapid_private=os.getenv("VAPID_PRIVATE_KEY", "").strip(),
         vapid_subject=os.getenv("VAPID_SUBJECT", "").strip(),
+        model=os.getenv("NATHGPT_MODEL", "NGT2").strip() or "NGT2",
     )
 
 
@@ -305,7 +307,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         store = SQLiteStore(settings.database_path)
     gate = RateGate()
     auth_gate = AuthGate()
-    client = NathGPTClient(settings.api_url, settings.api_token, transport=transport)
+    client = NathGPTClient(settings.api_url, settings.api_token, transport=transport, model=settings.model)
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         # Images générées : gardées 1 jour. Nettoyage au démarrage, puis toutes les heures.
@@ -386,7 +388,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     @app.get("/api/health")
     @app.get("/health")
     async def health():
-        return {"status": "ok", "api_configured": bool(client.token), "storage": store.kind}
+        return {"status": "ok", "api_configured": bool(client.token), "storage": store.kind, "model": client.model}
 
     @app.post("/api/auth/signup")
     async def signup(request: Request):
@@ -494,6 +496,26 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         result = (await admin_upstream("POST", "/admin/release")).json()
         LOG.warning("Libération de NathGPT demandée par %s (%s)", account["key"], result.get("was"))
         return {"ok": True, "released": result.get("released") is True, "was": result.get("was")}
+
+    @app.get("/api/admin/muse")
+    async def admin_muse(request: Request):
+        """Quota de chaque compte Muse (modèle NGT2) : % restant, messages, images, limite atteinte."""
+        await admin_account(request)
+        data = (await admin_upstream("GET", "/admin/muse/quota")).json()
+        keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
+                "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite")
+        accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
+        return {"ok": True, "model": client.model, "rotation": data.get("rotation"),
+                "pause_hours": data.get("pause_limite_heures"), "accounts": accounts}
+
+    @app.post("/api/admin/muse/{name}/reset")
+    async def admin_muse_reset(name: str, request: Request):
+        check_origin(request)
+        await admin_account(request)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name):
+            raise HTTPException(400, detail="Compte invalide.")
+        await admin_upstream("POST", f"/admin/muse/quota/{name}/reset")
+        return {"ok": True}
 
     @app.post("/api/admin/restart")
     async def admin_restart(request: Request):

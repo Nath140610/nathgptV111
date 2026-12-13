@@ -22,6 +22,7 @@ Navigateur ──► Render (server.py) ──► API NathGPT (HTTPS + jeton Bea
    | `PYTHON_VERSION` | `3.12.8` |
    | `NATHGPT_API_URL` | URL **HTTPS** publique de l'API NathGPT |
    | `NATHGPT_API_TOKEN` | Jeton Bearer de l'API NathGPT |
+   | `NATHGPT_MODEL` | `NGT2` (Muse, par défaut) ou `nathgpt-selenium` (ChatGPT) |
    | `SUPABASE_URL` | `https://<projet>.supabase.co` |
    | `SUPABASE_SECRET_KEY` | Clé secrète Supabase (jamais côté navigateur) |
 
@@ -57,6 +58,17 @@ Reconnecte-toi : le menu du profil affiche « Administration » (état de la VM,
 Le droit est vérifié à chaque demande : décocher la case coupe l'accès tout de suite.
 Section « Rôles » : donner Cricut ou Admin tout de suite ou à une date et une heure ; la personne reçoit une notification.
 Bouton « Libérer » : arrête une génération bloquée (le bouton Arrêter de l'utilisateur libère aussi NathGPT). L'API de la VM doit être à jour (`TOUT_FAIRE_TOUT_SEUL.bat`).
+
+## Muse (modèle NGT2)
+
+Par défaut, le site pose les questions à **Muse** (muse.ai) via le modèle `NGT2` de l'API.
+Les comptes Muse se connectent sur la VM avec `08_CONNEXION_MUSE.bat` ; l'API alterne entre eux
+pour répartir le quota. Les demandes d'image sont détectées automatiquement (ou bouton « Image »).
+
+Page Admin › **Quota Muse** : pour chaque compte, le % restant affiché par Muse (quand il est lu),
+les messages et images du jour et de la semaine, et l'état (disponible, quota épuisé, session expirée).
+Un compte dont Muse annonce le quota épuisé passe après les autres pendant 6 h ; le bouton
+« Remettre dans la rotation » annule ça.
 
 ## Images générées
 

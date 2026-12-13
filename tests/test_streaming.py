@@ -83,7 +83,7 @@ def test_real_route_streams_normalizes_and_closes(tmp_path):
             assert 'event: done' in response.text
         assert streams[0].closed
         assert requests[0].headers['authorization'] == 'Bearer test-secret'
-        assert json.loads(requests[0].content) == {'prompt': 'Salut', 'conversation_id': 'conversation_1', 'stream': True}
+        assert json.loads(requests[0].content) == {'prompt': 'Salut', 'conversation_id': 'conversation_1', 'stream': True, 'model': 'NGT2'}
 
     run(scenario())
 

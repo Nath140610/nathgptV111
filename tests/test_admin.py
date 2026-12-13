@@ -134,3 +134,35 @@ def test_admin_remote_control(tmp_path):
         assert sent[:2] == [click, {'action': 'text', 'text': 'Salut é'}] and len(sent) == 3
 
     run(scenario())
+
+
+def test_admin_muse_quota(tmp_path):
+    """Le panel Admin affiche le quota Muse de chaque compte, sans jamais de cookies."""
+    import asyncio
+    import httpx
+    from server import Settings, create_app
+
+    def vm(request: httpx.Request):
+        assert request.headers['authorization'] == 'Bearer jeton'
+        if request.url.path == '/admin/muse/quota':
+            return httpx.Response(200, json={'ok': True, 'rotation': 'conversation', 'pause_limite_heures': 6, 'comptes': [
+                {'nom': 'compte1', 'actif': True, 'valide': True, 'messages_jour': 3, 'images_jour': 1, 'restant_pct': 42.0,
+                 'limite_atteinte': False, 'cookies': [{'name': 'hatch_sess', 'value': 'SECRET'}]}]})
+        if request.url.path == '/admin/muse/quota/compte1/reset':
+            return httpx.Response(200, json={'ok': True})
+        return httpx.Response(404)
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            assert (await client.get('/api/admin/muse')).status_code == 401
+            await client.post('/api/auth/signup', json={'pseudo': 'admin', 'password': 'motdepasse1'})
+            assert (await client.get('/api/admin/muse')).status_code == 403
+            await app.state.store.set_role('admin', 'is_admin', True)
+            data = (await client.get('/api/admin/muse')).json()
+            assert data['model'] == 'NGT2' and data['accounts'][0]['restant_pct'] == 42.0
+            assert 'SECRET' not in json.dumps(data) and 'cookies' not in data['accounts'][0]
+            assert (await client.post('/api/admin/muse/compte1/reset')).status_code == 200
+            assert (await client.post('/api/admin/muse/x%20y/reset')).status_code in (400, 404)
+    asyncio.run(run())

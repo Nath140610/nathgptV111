@@ -15,6 +15,7 @@
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     logout: '<path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3h-6"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>',
     film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
     scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
@@ -60,7 +61,6 @@
   voiceTrigger.title = 'Parler à NathGPT';
   voiceTrigger.innerHTML = icon('mic', 18);
   document.querySelector('.send-metal').before(voiceTrigger);
-  document.getElementById('mode-menu').insertAdjacentHTML('beforeend', '<button data-mode="Image">Image</button><button class="mode-soon" type="button" disabled>Vidéo <span>Bientôt</span></button>');
   const modeWarning = document.createElement('div');
   modeWarning.className = 'mode-warning';
   modeWarning.setAttribute('role', 'alert');
@@ -583,13 +583,12 @@
   async function sendMessage() {
     const content = $('message-input').value.trim();
     if (!content || pendingRequest || preparingFiles) return;
-    const requiredMode = modeMismatch(mode, content);
-    if (requiredMode) { showModeWarning(requiredMode); return; }
     hideModeWarning();
     const accountKey = account.key;
     const now = Date.now();
     const id = activeId || newId();
-    const imageTask = mode === 'Image';
+    // Image : bouton « Image » activé, ou demande d'image détectée dans le message.
+    const imageTask = mode === 'Image' || classifyPrompt(content).image;
     const sending = attachments;
     let files;
     preparingFiles = true;
@@ -890,20 +889,30 @@
 
   function closeMenu() {
     openMenu = '';
-    for (const name of ['profile', 'mode']) { $(`${name}-menu`).hidden = true; $(`${name}-button`).setAttribute('aria-expanded', 'false'); }
+    for (const name of ['profile']) { $(`${name}-menu`).hidden = true; $(`${name}-button`).setAttribute('aria-expanded', 'false'); }
   }
   function setMode(next) {
-    if (!['Agent', 'Chat', 'Image'].includes(next)) return;
-    mode = next;
-    $('mode-label').textContent = next;
+    mode = next === 'Image' ? 'Image' : 'Agent';
+    $('image-toggle').setAttribute('aria-pressed', String(mode === 'Image'));
+    $('image-toggle').classList.toggle('is-on', mode === 'Image');
+    $('message-input').placeholder = mode === 'Image' ? 'Décris l’image à créer…' : 'Écris à NathGPT…';
     hideModeWarning();
     closeMenu();
     $('message-input').focus();
   }
+  $('image-toggle').addEventListener('click', () => setMode(mode === 'Image' ? 'Agent' : 'Image'));
+  document.querySelector('.suggestions')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-suggest]');
+    if (!button) return;
+    const input = $('message-input');
+    input.value = button.dataset.suggest;
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
   function toggleMenu(name) { const next = openMenu === name ? '' : name; closeMenu(); closeUsageInfo(); if (next) { openMenu = next; $(`${next}-menu`).hidden = false; $(`${next}-button`).setAttribute('aria-expanded', 'true'); } }
-  for (const name of ['profile', 'mode']) $(`${name}-button`).addEventListener('click', () => toggleMenu(name));
+  for (const name of ['profile']) $(`${name}-button`).addEventListener('click', () => toggleMenu(name));
   document.addEventListener('pointerdown', (event) => { if (openMenu && !event.target.closest('[data-menu]')) closeMenu(); });
-  $('mode-menu').addEventListener('click', (event) => { const button = event.target.closest('[data-mode]'); if (button) setMode(button.dataset.mode); });
   $('logout-button').addEventListener('click', () => {
     pendingRequest?.abort();
     hideModeWarning();
@@ -980,8 +989,49 @@
       if (atBottom) box.scrollTop = box.scrollHeight;
     } catch (error) { $('admin-logs').textContent = error.message; }
   }
+  function formatAgo(seconds) {
+    if (!seconds) return 'jamais utilisé';
+    const diff = Math.max(0, Date.now() / 1000 - seconds);
+    return diff < 60 ? 'à l’instant' : `il y a ${formatDuration(diff)}`;
+  }
+  function renderMuse(data) {
+    const accounts = data.accounts || [];
+    $('muse-meta').textContent = `Modèle ${data.model || 'NGT2'} · alternance ${data.rotation === 'requete' ? 'à chaque message' : data.rotation === 'aucune' ? 'désactivée' : 'par conversation'}`;
+    if (!accounts.length) {
+      $('muse-accounts').innerHTML = '<p class="admin-empty">Aucun compte Muse. Ajoute-en un avec <strong>08_CONNEXION_MUSE.bat</strong> sur ton PC.</p>';
+      return;
+    }
+    $('muse-accounts').innerHTML = accounts.map((item) => {
+      const pct = typeof item.restant_pct === 'number' ? Math.max(0, Math.min(100, item.restant_pct)) : null;
+      const state = item.valide === false ? ['Session expirée', 'bad'] : item.limite_atteinte ? ['Quota épuisé', 'bad'] : pct !== null && pct < 15 ? ['Presque épuisé', 'busy'] : ['Disponible', 'ok'];
+      const tone = pct === null ? '' : pct < 15 ? 'bad' : pct < 40 ? 'busy' : 'ok';
+      const gauge = pct === null
+        ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
+        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant cette semaine${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>`;
+      return `<article class="muse-card">
+        <header><strong>${escapeHtml(item.nom)}</strong>${item.actif ? '<span class="muse-tag">actif</span>' : ''}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
+        ${gauge}
+        <dl><div><dt>Aujourd’hui</dt><dd>${item.messages_jour} msg · ${item.images_jour} img</dd></div><div><dt>Semaine</dt><dd>${item.messages_semaine} msg · ${item.images_semaine} img</dd></div><div><dt>Total</dt><dd>${item.messages_total} msg</dd></div><div><dt>Dernier usage</dt><dd>${escapeHtml(formatAgo(item.dernier))}</dd></div></dl>
+        ${item.limite_atteinte ? `<p class="muse-limit">${escapeHtml(item.limite?.texte || 'Muse a signalé une limite atteinte.')}</p><button type="button" class="muse-reset" data-muse-reset="${escapeHtml(item.nom)}">Remettre dans la rotation</button>` : ''}
+        ${item.valide === false ? '<p class="muse-limit">Reconnecte ce compte avec 08_CONNEXION_MUSE.bat (choix 1).</p>' : ''}
+      </article>`;
+    }).join('');
+  }
+  async function refreshMuse() {
+    try { renderMuse(await api('/api/admin/muse')); }
+    catch (error) { $('muse-accounts').innerHTML = `<p class="admin-empty">Quota indisponible : ${escapeHtml(error.message)}</p>`; }
+  }
+  $('muse-accounts').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-muse-reset]');
+    if (!button) return;
+    button.disabled = true;
+    try { await api(`/api/admin/muse/${encodeURIComponent(button.dataset.museReset)}/reset`, { method: 'POST' }); await refreshMuse(); }
+    catch (error) { adminMessage(error.message, 'is-error'); button.disabled = false; }
+  });
+  let museRefreshedAt = 0;
   function refreshAdmin() {
-    return Promise.all([refreshAdminStatus(), refreshAdminScreen(), refreshAdminLogs()]);
+    const muse = Date.now() - museRefreshedAt > 15000 ? (museRefreshedAt = Date.now(), refreshMuse()) : null;
+    return Promise.all([refreshAdminStatus(), refreshAdminScreen(), refreshAdminLogs(), muse]);
   }
   function scheduleAdmin(delay = adminControl ? 1500 : 3000) {
     clearTimeout(adminTimer);
@@ -998,6 +1048,7 @@
     $('admin-panel').hidden = false;
     roleMessage('');
     refreshRoles();
+    museRefreshedAt = 0;
     refreshAdmin().finally(() => scheduleAdmin());
   }
   function closeAdmin() {

@@ -184,14 +184,18 @@ def validate_api_url(base_url: str) -> str:
 
 
 class NathGPTClient:
-    def __init__(self, base_url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, base_url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None,
+                 model: str = "NGT2"):
         self.url = validate_api_url(base_url)
         self.token = token.strip()
         self.transport = transport
+        # NGT2 = Muse (muse.ai) ; nathgpt-selenium = ChatGPT. Choisi par NATHGPT_MODEL.
+        self.model = (model or "NGT2").strip()
 
     async def open_stream(self, prompt: str, conversation_id: str, *, image: bool = False,
                           files: list[dict] | None = None) -> tuple[httpx.AsyncClient, httpx.Response]:
         # write=90 : l'envoi de fichiers joints (jusqu'à 25 Mo) vers la VM peut être long.
+        # read=120 : l'API envoie un keep-alive toutes les 8 s, même pendant une image.
         timeout = httpx.Timeout(connect=5, read=120, write=90, pool=5)
         client = httpx.AsyncClient(timeout=timeout, transport=self.transport, follow_redirects=False, trust_env=False)
         request = client.build_request(
@@ -202,7 +206,7 @@ class NathGPTClient:
                 "Content-Type": "application/json",
                 "Cache-Control": "no-cache",
             },
-            json={"prompt": prompt, "conversation_id": conversation_id, "stream": True,
+            json={"prompt": prompt, "conversation_id": conversation_id, "stream": True, "model": self.model,
                   **({"response_type": "image"} if image else {}), **({"files": files} if files else {})},
         )
         try:

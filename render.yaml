@@ -14,6 +14,9 @@ services:
         sync: false
       - key: NATHGPT_API_TOKEN
         sync: false
+      # Modèle : NGT2 = Muse (muse.ai, comptes en alternance) ; nathgpt-selenium = ChatGPT.
+      - key: NATHGPT_MODEL
+        value: NGT2
       # Supabase : Project Settings > API (URL du projet + clé secrète / service_role).
       - key: SUPABASE_URL
         sync: false
