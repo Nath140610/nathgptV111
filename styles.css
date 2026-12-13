@@ -876,3 +876,59 @@ button{-webkit-tap-highlight-color:transparent}
 .video-custom li::before{content:"├─ ";color:var(--term-dim)}
 .video-custom li span{margin-right:auto}
 .video-custom code{color:var(--term);font-family:var(--mono)}
+
+/* ================================================================
+   Vidéo (durée, image de référence), Utilisation, limites, installation iPhone
+   ================================================================ */
+.video-options{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:0 4px 8px;font-size:13px;color:var(--muted)}
+.video-options[hidden]{display:none}
+.video-options-label{color:var(--faint)}
+.video-length button{min-width:56px}
+.video-ref{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);padding:6px 12px;font-size:13px;transition:color .16s var(--out),border-color .16s var(--out)}
+.video-ref:hover{color:var(--text);border-color:var(--line-strong)}
+
+.usage-sheet{grid-template-columns:1fr}
+.usage-body{display:flex;flex-direction:column;gap:20px}
+.usage-kind{display:flex;flex-direction:column;gap:12px}
+.usage-kind h3{margin:0;font-size:14px;font-weight:500;color:var(--text)}
+.usage-row{display:flex;flex-direction:column;gap:6px}
+.usage-row-head{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted)}
+.usage-num{font-variant-numeric:tabular-nums;color:var(--text)}
+.usage-row small{color:var(--faint);font-size:12px}
+.usage-bar{height:8px;border-radius:4px;background:#ffffff12;overflow:hidden}
+.usage-bar span{display:block;height:100%;background:#e8e8ec;transform-origin:left;transition:transform .5s var(--out)}
+.usage-bar.busy span{background:#e0b25b}
+.usage-bar.bad span{background:#e06c6c}
+.usage-bar.is-unlimited span{transform:none;background:repeating-linear-gradient(90deg,#ffffff24 0 6px,transparent 6px 12px)}
+.usage-note{margin:0;color:var(--faint);font-size:12px}
+
+.limit-scroll{overflow-x:auto}
+.limit-table{width:100%;border-collapse:collapse;font-size:13px}
+.limit-table th{font-weight:500;color:#8fa596;text-align:left;padding:6px 8px}
+.limit-table thead th{font-size:12px}
+.limit-table td{padding:6px 8px;vertical-align:top}
+.limit-table td small{display:block;margin-top:4px;color:#7c8d81;font-size:11px}
+.limit-cell{display:flex;gap:4px}
+.limit-cell input{width:100%;min-width:72px;font-family:var(--mono);background:#0f1411;border:1px solid var(--term-faint);border-radius:4px;color:#e6efe8;padding:6px 8px;font-size:13px}
+.limit-cell input:disabled{opacity:.4}
+.limit-inf{flex:none;width:32px;border:1px solid var(--term-faint);border-radius:4px;background:#0f1411;color:#7c8d81;font-size:15px}
+.limit-inf.is-on{color:var(--term);border-color:var(--term-dim);background:#13201a}
+
+.install-gate{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:24px calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));background:#08090b;overflow-y:auto}
+.install-gate[hidden]{display:none}
+html.install-locked,html.install-locked body{overflow:hidden}
+.install-card{width:100%;max-width:380px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+.install-logo{border-radius:16px}
+.install-card h2{margin:0;font-size:22px;font-weight:500;letter-spacing:-.02em}
+.install-card p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+.install-steps{list-style:none;margin:8px 0 0;padding:0;width:100%;display:flex;flex-direction:column;gap:8px;text-align:left}
+.install-steps li{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#16171b;font-size:15px}
+.install-key{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:8px;background:#ffffff0f;color:#6aa8ff}
+.install-key img{border-radius:4px}
+.install-card small{color:var(--faint);font-size:13px}
+
+.limit-table{table-layout:fixed}
+.limit-table thead th:first-child,.limit-table tbody th{width:72px}
+.limit-cell input{min-width:0;flex:1}
+.limit-cell input::placeholder{color:#5f6e64}
+@media (max-width:700px){.limit-table td,.limit-table th{padding:6px 4px}.limit-table thead th:first-child,.limit-table tbody th{width:64px}.limit-inf{width:28px}}

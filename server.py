@@ -94,6 +94,9 @@ class ChatJob:
         self.finished = False
         self.finished_at = 0.0
         self.task: asyncio.Task | None = None
+        self.listeners = 0       # navigateurs qui suivent la réponse en direct
+        self.hidden = False      # app passée en arrière-plan (signalé par le navigateur)
+        self.cancelled = False   # bouton « Arrêter »
         self._changed = asyncio.Event()
 
     def add(self, kind: str, data: dict) -> None:
@@ -269,7 +272,9 @@ def read_files(payload: dict) -> list[dict]:
     return checked
 
 
-def upstream_error(status: int) -> HTTPException:
+def upstream_error(status: int, code: str | None = None) -> HTTPException:
+    if status == 429 and code in ("usage_limit", "video_quota"):
+        return HTTPException(429, detail="Tu as atteint ta limite d’utilisation. Ouvre « Utilisation » dans ton profil pour voir quand elle revient.")
     if status in (401, 403):
         return HTTPException(502, detail="Le serveur NathGPT refuse son authentification.")
     if status == 429:
@@ -542,34 +547,6 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raise HTTPException(400, detail="Compte invalide.")
         await admin_upstream("POST", "/admin/muse/pin", {"nom": name})
         return {"ok": True, "pinned": name}
-
-    # ----- Limite de vidéos par personne (stockée sur la VM, par empreinte de compte) -----
-    @app.get("/api/admin/videos")
-    async def admin_videos(request: Request):
-        await admin_account(request)
-        data = (await admin_upstream("GET", "/admin/video/limits")).json()
-        default = int(data.get("default") or 1)
-        per_owner = data.get("accounts") or {}
-        accounts = []
-        for item in await store.list_accounts():
-            info = per_owner.get(image_folder(item["key"])) or {}
-            accounts.append({"key": item["key"], "pseudo": item["pseudo"], "limit": info.get("limit", default),
-                             "used": info.get("used", 0), "custom": bool(info.get("custom"))})
-        return {"ok": True, "default": default, "accounts": accounts}
-
-    @app.post("/api/admin/videos")
-    async def admin_videos_set(request: Request):
-        """limit : nombre par jour, -1 = illimité, null = limite par défaut."""
-        check_origin(request)
-        await admin_account(request)
-        payload = await read_json_body(request, 1024)
-        key, limit = payload.get("account_key"), payload.get("limit")
-        if not isinstance(key, str) or not await store.get_account(key):
-            raise HTTPException(404, detail="Compte introuvable.")
-        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not -1 <= limit <= 1000):
-            raise HTTPException(400, detail="Limite invalide : un nombre de 0 à 1000, ou illimité.")
-        result = (await admin_upstream("POST", "/admin/video/limit", {"owner": image_folder(key), "limit": limit})).json()
-        return {"ok": True, "limit": result.get("limit"), "left": result.get("left")}
 
     @app.post("/api/admin/muse/{name}/reset")
     async def admin_muse_reset(name: str, request: Request):
@@ -964,22 +941,28 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raise HTTPException(503, detail="NathGPT API n'est pas configurée sur ce serveur.")
         prune_jobs()
         video_task = payload.get("mode") == "Video"
+        seconds = payload.get("video_seconds", 10)
         if video_task:
-            if files:
-                raise HTTPException(400, detail="La vidéo ne prend pas de fichier joint.")
-            quota = await video_quota(account["key"])
-            left, limit = (quota or {}).get("left"), (quota or {}).get("limit")
-            if isinstance(left, int) and left <= 0:   # left absent (None) = illimité
-                plural = "s" if isinstance(limit, int) and limit > 1 else ""
-                raise HTTPException(429, detail=f"Tu as déjà utilisé tes vidéos du jour ({limit} vidéo{plural} par jour). Reviens demain.")
+            # Une seule image de référence (photo, dessin…) au plus.
+            if len(files) > 1 or any(not str(item.get("mime_type", "")).startswith("image/") for item in files):
+                raise HTTPException(400, detail="En mode vidéo, joins une seule image de référence.")
+            if seconds not in (10, 20, 30, 40) or isinstance(seconds, bool):
+                raise HTTPException(400, detail="Durée de vidéo invalide : 10, 20, 30 ou 40 secondes.")
+        else:
+            seconds = 10
+        usage_kind = "video" if video_task else ("image" if payload.get("mode") == "Image" or edit_image is not None else "chat")
+        # Vidéo : 1 par tranche de 10 s (40 s = 4 vidéos).
+        blocked = usage_block_message(await nest_usage(account["key"]), usage_kind, seconds // 10 if video_task else 1)
+        if blocked:
+            raise HTTPException(429, detail=blocked)
         await gate.acquire(sid, client_ip(request))
         try:
             http_client, upstream = await client.open_stream(
                 prompt, conversation_id, image=payload.get("mode") == "Image", files=files,
-                video_owner=image_folder(account["key"]) if video_task else None)
+                owner=image_folder(account["key"]), video=video_task, video_seconds=seconds)
         except UpstreamStatusError as error:
             await gate.release(sid)
-            raise upstream_error(error.status_code) from None
+            raise upstream_error(error.status_code, error.code) from None
         except httpx.TimeoutException:
             await gate.release(sid)
             raise HTTPException(504, detail="NathGPT a mis trop de temps à répondre.") from None
@@ -1040,6 +1023,23 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
 
         job = ChatJob(conversation_id)
         jobs[(account["key"], request_id)] = job
+        push_subject = str(request.base_url).rstrip("/")
+
+        async def notify_done():
+            """Notification push à la fin si personne ne regarde (iPhone en veille, app en arrière-plan…)."""
+            if job.cancelled or (job.listeners and not job.hidden):
+                return
+            if job.error:
+                title, body = "NathGPT", str(job.error.get("message") or "La réponse a échoué.")
+            elif job.videos:
+                title, body = "Ta vidéo est prête", prompt
+            elif job.images:
+                title, body = "Ton image est prête", prompt
+            else:
+                title, body = "Réponse de NathGPT", re.sub(r"\s+", " ", job.answer).strip() or prompt
+            with contextlib.suppress(Exception):
+                await send_push(account["key"], {"title": title, "body": body[:140], "chatId": conversation_id,
+                                                 "tag": f"reply-{conversation_id}"}, push_subject)
 
         async def produce():
             """Lit la réponse de l'API jusqu'au bout, même si le navigateur se déconnecte (iPhone en veille…)."""
@@ -1054,7 +1054,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 return done
 
             try:
-                async with asyncio.timeout(720 if video_task else 360):
+                async with asyncio.timeout((720 if seconds == 10 else 300 + 330 * (seconds // 10)) if video_task else 360):
                     async for kind, data in client.events(upstream):
                         if kind == "delta":
                             answer += data.get("text", "")
@@ -1089,6 +1089,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 await upstream.aclose()
                 await http_client.aclose()
                 await gate.release(sid)
+                asyncio.create_task(notify_done())
 
         job.task = asyncio.create_task(produce())
 
@@ -1096,16 +1097,20 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             # Un commentaire SSE toutes les 10 s : sans lui, Render coupe la connexion pendant
             # la génération d'une image (1 à 2 min sans texte) et Safari affiche « Load failed ».
             sent = 0
-            yield b": ok\n\n"
-            while True:
-                while sent < len(job.events):
-                    kind, data = job.events[sent]
-                    sent += 1
-                    yield encode_sse(kind, data)
-                if job.finished:
-                    return
-                if not await job.wait(HEARTBEAT_SECONDS):
-                    yield b": ping\n\n"
+            job.listeners += 1
+            try:
+                yield b": ok\n\n"
+                while True:
+                    while sent < len(job.events):
+                        kind, data = job.events[sent]
+                        sent += 1
+                        yield encode_sse(kind, data)
+                    if job.finished:
+                        return
+                    if not await job.wait(HEARTBEAT_SECONDS):
+                        yield b": ping\n\n"
+            finally:
+                job.listeners -= 1
 
         return StreamingResponse(
             event_stream(), media_type="text/event-stream",
@@ -1121,12 +1126,87 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         job = jobs.get((account["key"], request_id)) if isinstance(request_id, str) else None
         if not job or job.finished:
             return {"ok": True, "cancelled": False}
+        job.cancelled = True
         try:
             response = await client.admin("POST", "/v1/cancel", {"conversation_id": job.conversation_id}, read_timeout=10)
             cancelled = response.status_code == 200 and response.json().get("cancelled") is True
         except (httpx.HTTPError, ValueError):
             cancelled = False
         return {"ok": True, "cancelled": cancelled}
+
+    @app.post("/api/chat/visibility")
+    async def chat_visibility(request: Request):
+        """L'app passe en arrière-plan / revient : décide si la fin de la réponse est notifiée en push."""
+        check_origin(request)
+        account = await current_account(request)
+        payload = await read_json_body(request, 1024)
+        request_id = payload.get("request_id")
+        job = jobs.get((account["key"], request_id)) if isinstance(request_id, str) else None
+        if job and isinstance(payload.get("hidden"), bool):
+            job.hidden = payload["hidden"]
+        return {"ok": True}
+
+    # ----- Limites d'utilisation (comptées sur la VM, par empreinte de compte) -----
+    USAGE_WORDS = {"chat": ("message", "messages"), "image": ("image", "images"), "video": ("vidéo", "vidéos")}
+
+    async def nest_usage(account_key: str) -> dict | None:
+        """Utilisation lue sur la VM. Si elle ne répond pas, on laisse passer : la VM revérifie de toute façon."""
+        try:
+            response = await client.admin("GET", "/usage", params={"owner": image_folder(account_key)}, read_timeout=10)
+            usage = response.json().get("usage") if response.status_code == 200 else None
+        except Exception:
+            return None
+        return usage if isinstance(usage, dict) else None
+
+    def usage_block_message(usage: dict | None, kind: str, cost: int = 1) -> str | None:
+        for window in ("jour", "semaine"):
+            info = ((usage or {}).get(kind) or {}).get(window) or {}
+            left = info.get("left")
+            if isinstance(left, int) and left < cost:
+                limit = info.get("limit", 0)
+                one, many = USAGE_WORDS[kind]
+                period, when = ("par jour", "demain") if window == "jour" else ("par semaine", "lundi")
+                if left and cost > 1:
+                    return (f"Il te reste {left} vidéo{'s' if left > 1 else ''} {'aujourd’hui' if window == 'jour' else 'cette semaine'}, "
+                            f"et une vidéo de {cost * 10} s en coûte {cost}. Choisis une durée plus courte.")
+                return f"Limite atteinte : {limit} {one if limit == 1 else many} {period}. Elle revient {when}, regarde « Utilisation » dans ton profil."
+        return None
+
+    @app.get("/api/usage")
+    async def usage_route(request: Request):
+        """Menu « Utilisation » : messages, images, vidéos ; aujourd'hui et cette semaine."""
+        account = await current_account(request)
+        usage = await nest_usage(account["key"])
+        if usage is None:
+            raise HTTPException(502, detail="Utilisation indisponible pour le moment.")
+        return {"ok": True, "usage": usage}
+
+    @app.get("/api/admin/usage")
+    async def admin_usage(request: Request):
+        await admin_account(request)
+        accounts = await store.list_accounts()
+        data = (await admin_upstream("POST", "/admin/usage/view", {"owners": [image_folder(item["key"]) for item in accounts]})).json()
+        owners = data.get("owners") or {}
+        return {"ok": True, "defaults": data.get("defaults"), "builtin": data.get("builtin"),
+                "accounts": [{"key": item["key"], "pseudo": item["pseudo"], "usage": owners.get(image_folder(item["key"]))}
+                             for item in accounts]}
+
+    @app.post("/api/admin/usage")
+    async def admin_usage_set(request: Request):
+        """account_key null = tout le monde ; limit : nombre, -1 = illimité, null = par défaut."""
+        check_origin(request)
+        await admin_account(request)
+        payload = await read_json_body(request, 1024)
+        key, kind, window, limit = payload.get("account_key"), payload.get("kind"), payload.get("window"), payload.get("limit")
+        if key is not None and (not isinstance(key, str) or not await store.get_account(key)):
+            raise HTTPException(404, detail="Compte introuvable.")
+        if kind not in USAGE_WORDS or window not in ("jour", "semaine"):
+            raise HTTPException(400, detail="Limite inconnue.")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not -1 <= limit <= 100000):
+            raise HTTPException(400, detail="Limite invalide : un nombre de 0 à 100000, ou illimité.")
+        await admin_upstream("POST", "/admin/usage/limit", {"owner": image_folder(key) if key else None,
+                                                            "kind": kind, "window": window, "limit": limit})
+        return {"ok": True}
 
     async def video_quota(account_key: str) -> dict | None:
         try:

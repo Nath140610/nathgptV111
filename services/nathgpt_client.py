@@ -21,8 +21,9 @@ class SSEProtocolError(Exception):
 
 
 class UpstreamStatusError(Exception):
-    def __init__(self, status_code: int):
+    def __init__(self, status_code: int, code: str | None = None):
         self.status_code = status_code
+        self.code = code  # ex. « usage_limit » quand une limite d'utilisation est atteinte
         super().__init__(f"NathGPT HTTP {status_code}")
 
 
@@ -177,6 +178,12 @@ def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
     if kind == "video":
         video = _video_data(payload)
         return ("video", video) if video else None
+    if kind == "progress" and isinstance(payload, dict):
+        # Vidéo de 30 s : plan des scènes, scène n/3, assemblage.
+        step = str(payload.get("step") or "")
+        if step not in ("plan", "scene", "assemble"):
+            return None
+        return "progress", {"step": step, "scene": int(payload.get("scene") or 0), "total": int(payload.get("total") or 3)}
     if kind == "done":
         return "done", _usage_data(payload)
     if kind == "error":
@@ -204,7 +211,10 @@ class NathGPTClient:
         self.model = (model or "NGT2").strip()
 
     async def open_stream(self, prompt: str, conversation_id: str, *, image: bool = False,
-                          files: list[dict] | None = None, video_owner: str | None = None) -> tuple[httpx.AsyncClient, httpx.Response]:
+                          files: list[dict] | None = None, video_owner: str | None = None, owner: str | None = None,
+                          video: bool = False, video_seconds: int = 10) -> tuple[httpx.AsyncClient, httpx.Response]:
+        owner = owner or video_owner
+        video = video or bool(video_owner)
         # write=90 : l'envoi de fichiers joints (jusqu'à 25 Mo) vers la VM peut être long.
         # read=120 : l'API envoie un keep-alive toutes les 8 s, même pendant une image.
         timeout = httpx.Timeout(connect=5, read=120, write=90, pool=5)
@@ -218,15 +228,22 @@ class NathGPTClient:
                 "Cache-Control": "no-cache",
             },
             json={"prompt": prompt, "conversation_id": conversation_id, "stream": True, "model": self.model,
-                  **({"response_type": "video", "video_owner": video_owner} if video_owner else ({"response_type": "image"} if image else {})),
+                  **({"owner": owner} if owner else {}),
+                  **({"response_type": "video", "video_owner": owner, "video_seconds": video_seconds} if video
+                     else ({"response_type": "image"} if image else {})),
                   **({"files": files} if files else {})},
         )
         try:
             response = await client.send(request, stream=True)
             if response.status_code != 200:
                 status = response.status_code
+                code = None
+                try:
+                    code = json.loads((await response.aread())[:4096]).get("error", {}).get("code")
+                except Exception:
+                    pass
                 await response.aclose()
-                raise UpstreamStatusError(status)
+                raise UpstreamStatusError(status, code if isinstance(code, str) else None)
             content_type = response.headers.get("content-type", "")
             if "text/event-stream" not in content_type and "application/json" not in content_type:
                 await response.aclose()

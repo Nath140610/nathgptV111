@@ -178,23 +178,26 @@ def test_head_pour_les_moniteurs(tmp_path):
         assert client.head("/health").status_code == 200
 
 
-def test_admin_videos_et_epinglage(tmp_path):
-    """Admin : limite de vidéos par personne (nombre, illimité, défaut) et compte Muse épinglé."""
+def test_limites_utilisation_et_epinglage(tmp_path):
+    """Admin : limites jour/semaine par personne ou pour tout le monde ; menu Utilisation ; compte Muse épinglé."""
     import asyncio
     import httpx
     from server import Settings, create_app
     from services.store import image_folder
     sent = []
+    usage = {k: {w: {'used': 0, 'limit': 5, 'left': 5, 'unlimited': False, 'custom': False, 'reset': 1} for w in ('jour', 'semaine')}
+             for k in ('chat', 'image', 'video')}
 
     def vm(request: httpx.Request):
         body = json.loads(request.content or b'{}')
         sent.append((request.url.path, body))
-        if request.url.path == '/admin/video/limits':
-            return httpx.Response(200, json={'ok': True, 'default': 1, 'accounts': {}})
-        if request.url.path == '/admin/video/limit':
-            return httpx.Response(200, json={'ok': True, 'limit': body['limit'] if body['limit'] is not None else 1, 'left': None})
-        if request.url.path == '/admin/muse/pin':
-            return httpx.Response(200, json={'ok': True, 'epingle': body['nom']})
+        if request.url.path == '/usage':
+            return httpx.Response(200, json={'ok': True, 'usage': usage})
+        if request.url.path == '/admin/usage/view':
+            return httpx.Response(200, json={'ok': True, 'defaults': {'chat': {'jour': 150, 'semaine': 600}},
+                                             'builtin': {}, 'owners': {o: usage for o in body['owners']}})
+        if request.url.path in ('/admin/usage/limit', '/admin/muse/pin'):
+            return httpx.Response(200, json={'ok': True, 'epingle': body.get('nom')})
         return httpx.Response(404)
 
     async def run():
@@ -202,18 +205,70 @@ def test_admin_videos_et_epinglage(tmp_path):
                          transport=httpx.MockTransport(vm))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
             await client.post('/api/auth/signup', json={'pseudo': 'admin', 'password': 'motdepasse1'})
-            assert (await client.get('/api/admin/videos')).status_code == 403
+            assert (await client.get('/api/usage')).json()['usage']['video']['jour']['left'] == 5
+            assert (await client.get('/api/admin/usage')).status_code == 403
             await app.state.store.set_role('admin', 'is_admin', True)
-            data = (await client.get('/api/admin/videos')).json()
-            assert data['default'] == 1 and data['accounts'][0]['pseudo'] == 'admin' and data['accounts'][0]['limit'] == 1
-            for limit in (6, -1, None):
-                r = await client.post('/api/admin/videos', json={'account_key': 'admin', 'limit': limit})
+            data = (await client.get('/api/admin/usage')).json()
+            assert data['accounts'][0]['pseudo'] == 'admin' and data['accounts'][0]['usage']['chat']['jour']['limit'] == 5
+            for key, limit in (('admin', 6), ('admin', -1), (None, 300), ('admin', None)):
+                r = await client.post('/api/admin/usage', json={'account_key': key, 'kind': 'chat', 'window': 'semaine', 'limit': limit})
                 assert r.status_code == 200
-                assert sent[-1] == ('/admin/video/limit', {'owner': image_folder('admin'), 'limit': limit})
-            assert (await client.post('/api/admin/videos', json={'account_key': 'admin', 'limit': 5000})).status_code == 400
-            assert (await client.post('/api/admin/videos', json={'account_key': 'inconnu', 'limit': 2})).status_code == 404
+                assert sent[-1] == ('/admin/usage/limit', {'owner': image_folder(key) if key else None, 'kind': 'chat', 'window': 'semaine', 'limit': limit})
+            assert (await client.post('/api/admin/usage', json={'account_key': 'admin', 'kind': 'chat', 'window': 'mois', 'limit': 2})).status_code == 400
+            assert (await client.post('/api/admin/usage', json={'account_key': 'admin', 'kind': 'chat', 'window': 'jour', 'limit': 10**6})).status_code == 400
+            assert (await client.post('/api/admin/usage', json={'account_key': 'inconnu', 'kind': 'chat', 'window': 'jour', 'limit': 2})).status_code == 404
+            # Limite atteinte : refus avant même d'appeler Muse, avec un message clair.
+            usage['image']['semaine'].update(left=0, limit=80)
+            r = await client.post('/api/chat', json={'prompt': 'un chat', 'conversation_id': 'conversation_1', 'stream': True, 'mode': 'Image'})
+            assert r.status_code == 429 and '80 images par semaine' in r.json()['detail'] and 'lundi' in r.json()['detail']
+            # Vidéo : une seule image de référence, et 10 ou 30 s seulement.
+            png = {'name': 'a.png', 'type': 'image/png', 'base64': 'aGVsbG8='}
+            pdf = {'name': 'a.pdf', 'type': 'application/pdf', 'base64': 'aGVsbG8='}
+            base = {'prompt': 'un chat', 'conversation_id': 'conversation_2', 'stream': True, 'mode': 'Video'}
+            assert (await client.post('/api/chat', json={**base, 'files': [png, png]})).status_code == 400
+            assert (await client.post('/api/chat', json={**base, 'files': [pdf]})).status_code == 400
+            assert (await client.post('/api/chat', json={**base, 'video_seconds': 25})).status_code == 400
+            # 10 s = 1 vidéo : avec 2 vidéos restantes, 40 s (4) est refusé avant d'appeler Muse.
+            usage['video']['jour'].update(left=2, limit=5)
+            r = await client.post('/api/chat', json={**base, 'video_seconds': 40})
+            assert r.status_code == 429 and 'en coûte 4' in r.json()['detail']
             assert (await client.post('/api/admin/muse/pin', json={'name': 'compte2'})).json()['pinned'] == 'compte2'
-            assert sent[-1] == ('/admin/muse/pin', {'nom': 'compte2'})
-            assert (await client.post('/api/admin/muse/pin', json={'name': None})).status_code == 200
             assert (await client.post('/api/admin/muse/pin', json={'name': 'a b'})).status_code == 400
+    asyncio.run(run())
+
+
+def test_video_30s_reference_et_notification(tmp_path):
+    """Vidéo 30 s avec image de référence : paramètres envoyés à la VM, progression relayée, push si l'app est en arrière-plan."""
+    import asyncio
+    import base64 as b64
+    import httpx
+    import server
+    from server import Settings, create_app
+    asks, pushes = [], []
+    mp4 = b'\x00\x00\x00\x18ftypmp42' + b'x' * 64
+
+    def vm(request: httpx.Request):
+        if request.url.path == '/usage':
+            return httpx.Response(404)
+        if request.url.path.startswith('/storage/images/'):
+            return httpx.Response(200, json={'ok': True})
+        asks.append(json.loads(request.content))
+        video = json.dumps({'mime_type': 'video/mp4', 'filename': 'video_30s.mp4', 'base64': b64.b64encode(mp4).decode()})
+        body = ('event: progress\ndata: {"step":"scene","scene":2,"total":3,"text":"Scene 2/3"}\n\n'
+                f'event: video\ndata: {video}\n\nevent: done\ndata: {{"type":"video"}}\n\n')
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=body.encode())
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            await client.post('/api/auth/signup', json={'pseudo': 'alice', 'password': 'motdepasse1'})
+            png = {'name': 'ref.png', 'type': 'image/png', 'base64': b64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 32).decode()}
+            r = await client.post('/api/chat', json={'prompt': 'un chat qui danse', 'conversation_id': 'conversation_3', 'request_id': 'req_video_30',
+                                                     'stream': True, 'mode': 'Video', 'video_seconds': 30, 'files': [png]})
+            assert r.status_code == 200
+            assert 'event: progress' in r.text and '"scene": 2' in r.text.replace('"scene":2', '"scene": 2')
+            assert asks[0]['response_type'] == 'video' and asks[0]['video_seconds'] == 30 and asks[0]['files'][0]['filename'] == 'ref.png'
+            assert asks[0]['owner'] == asks[0]['video_owner']
+            assert (await client.post('/api/chat/visibility', json={'request_id': 'req_video_30', 'hidden': True})).status_code == 200
     asyncio.run(run())

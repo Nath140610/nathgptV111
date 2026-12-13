@@ -17,6 +17,9 @@
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>',
     film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
+    gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/>',
+    'square-plus': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 12h8M12 8v8"/>',
     pencil: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
     scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
@@ -38,6 +41,12 @@
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
   }
   document.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon, Number(node.dataset.size) || 18); });
+  // iPhone / iPad : NathGPT s'utilise installé sur l'écran d'accueil (PWA), seul moyen d'y recevoir les notifications.
+  if ((/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+      && !(navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches)) {
+    $('install-gate').hidden = false;
+    document.documentElement.classList.add('install-locked');
+  }
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // iOS ne réduit pas 100dvh quand le clavier s'ouvre : l'interface suit le viewport visible.
@@ -355,7 +364,7 @@
   }
   async function notifyIfHidden(title, body, chatId) {
     if (document.visibilityState !== 'hidden' || !('Notification' in window) || Notification.permission !== 'granted') return;
-    const options = { body: body || 'Touchez pour ouvrir NathGPT.', icon: '/logo.png', badge: '/logo.png', tag: chatId, data: { chatId } };
+    const options = { body: body || 'Touchez pour ouvrir NathGPT.', icon: '/logo.png', badge: '/logo.png', tag: `reply-${chatId}`, data: { chatId } };
     try {
       const registration = await navigator.serviceWorker?.getRegistration();
       if (registration) await registration.showNotification(title, options);
@@ -491,7 +500,7 @@
         const thinking = message.state === 'streaming';
         const isImage = thinking && (message.task === 'image' || message.task === 'video');
         const visual = isImage ? '<div class="image-processing-ring" data-image-ring="processing" aria-label="Traitement en cours"></div>' : `<div class="assistant-orb" data-thinking-orb="${thinking ? (message.content ? 'composing' : 'working') : 'breathing'}" aria-label="Statut de NathGPT"></div>`;
-        const status = thinking ? `<div class="assistant-status">${message.task === 'video' ? 'Muse tourne ta vidéo… (1 à 4 min)' : (isImage ? 'Traitement de la demande…' : (message.content ? 'Rédige…' : 'Réfléchit…'))}</div>` : '';
+        const status = thinking ? `<div class="assistant-status">${message.task === 'video' ? videoStatus(message) : (isImage ? 'Traitement de la demande…' : (message.content ? 'Rédige…' : 'Réfléchit…'))}</div>` : '';
         const displayContent = formattedMessage(chat, message);
         const content = displayContent ? `<div class="message-text assistant-markdown">${window.NathGPTMarkdown?.render(displayContent) || escapeHtml(displayContent)}</div>` : '';
         const error = message.error ? `<div class="message-error" role="alert">${escapeHtml(message.error)}</div>` : '';
@@ -581,6 +590,20 @@
         }
       }
     } finally { reader.releaseLock(); }
+  }
+  function videoStatus(message) {
+    const progress = message.progress;
+    const scenes = progress?.total || Math.round((message.seconds || 10) / 10);
+    if (progress?.step === 'plan') return `Muse découpe ta vidéo en ${scenes} scènes…`;
+    if (progress?.step === 'scene') return `Scène ${progress.scene}/${scenes} en cours… (1 à 4 min chacune)`;
+    if (progress?.step === 'assemble') return `Assemblage des ${scenes} scènes…`;
+    return (message.seconds || 10) > 10 ? `Muse prépare ta vidéo de ${message.seconds} s… (${scenes * 2} à ${scenes * 4} min)` : 'Muse tourne ta vidéo… (1 à 4 min)';
+  }
+  function setVideoStatus(chat, message) {
+    if (chat.id !== activeId) return;
+    const row = [...$('messages').querySelectorAll('[data-message-id]')].find((node) => node.dataset.messageId === message.id);
+    const status = row?.querySelector('.assistant-status');
+    if (status) status.textContent = videoStatus(message);
   }
   function serverError(status, detail) {
     if (typeof detail === 'string' && detail) return detail;
@@ -693,13 +716,17 @@
     const editImage = editTask ? (editingImageUrl || safeImages(lastImageMessage(currentChat) || {}).slice(-1)[0]?.url || null) : null;
     if (editingImage) stopImageEdit(false);
     const sending = attachments;
+    if (videoTask && (sending.length > 1 || sending.some((file) => !String(file.type).startsWith('image/')))) {
+      showComposerError('En mode vidéo, joins une seule image de référence (photo ou dessin).');
+      return;
+    }
     let files;
     preparingFiles = true;
     try { files = await encodeFiles(sending); }
     catch (error) { showComposerError(error.message); return; }
     finally { preparingFiles = false; }
     const message = { id: newId(), role: 'user', content, task: videoTask ? 'video' : (imageTask ? 'image' : 'chat'), edit: editTask || undefined, attachments: sending.map((file) => ({ name: file.name, size: file.size })), createdAt: now };
-    const assistant = { id: newId(), role: 'assistant', content: '', task: message.task, state: 'streaming', createdAt: now };
+    const assistant = { id: newId(), role: 'assistant', content: '', task: message.task, state: 'streaming', createdAt: now, ...(videoTask ? { seconds: videoSeconds } : {}) };
     const existing = chats.find((chat) => chat.id === id);
     const title = content.split('\n')[0].slice(0, 45);
     const updated = existing ? { ...existing, messages: [...existing.messages, message, assistant], updatedAt: now } : { id, title, messages: [message, assistant], updatedAt: now };
@@ -710,10 +737,11 @@
     renderAll(); closeMenu(); $('message-input').focus();
     const controller = new AbortController();
     pendingRequest = controller;
+    pendingRequestId = assistant.id;
     updateSendButton();
     let donePayload = {};
     try {
-      const response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }, body: JSON.stringify({ prompt: sentPrompt, conversation_id: id, request_id: assistant.id, stream: true, mode: videoTask ? 'Video' : (imageTask ? 'Image' : 'Agent'), ...(editImage ? { edit_image: editImage } : {}), ...(files.length ? { files } : {}) }), signal: controller.signal });
+      const response = await fetch('/api/chat', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' }, body: JSON.stringify({ prompt: sentPrompt, conversation_id: id, request_id: assistant.id, stream: true, mode: videoTask ? 'Video' : (imageTask ? 'Image' : 'Agent'), ...(videoTask ? { video_seconds: videoSeconds } : {}), ...(editImage ? { edit_image: editImage } : {}), ...(files.length ? { files } : {}) }), signal: controller.signal });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         throw serverFailure(serverError(response.status, payload.detail));
@@ -733,6 +761,11 @@
         else if (event.event === 'video') {
           assistant.videos = [...safeVideos(assistant), { url: String(payload.url || ''), filename: String(payload.filename || '') }];
           if (updated.id === activeId) renderWorkspace();
+          continue;
+        }
+        else if (event.event === 'progress') {
+          assistant.progress = { step: String(payload.step || ''), scene: Number(payload.scene) || 0, total: Number(payload.total) || 3 };
+          setVideoStatus(updated, assistant);
           continue;
         }
         else if (event.event === 'error') throw serverFailure(serverError(502, payload.message));
@@ -768,6 +801,7 @@
     } finally {
       assistant.state = 'done';
       pendingRequest = null;
+      pendingRequestId = null;
       saveChats(updated.id); updateAssistant(updated, assistant); updateSendButton();
     }
     function applyResult(result) {
@@ -780,12 +814,19 @@
       const imageCount = safeImages(assistant).length;
       const videoCount = safeVideos(assistant).length;
       if (!displayAssistantContent(assistant.content).trim() && !imageCount && !videoCount) throw serverFailure('NathGPT a renvoyé une réponse vide.');
-      if (videoTask && !videoCount) throw serverFailure('Muse a répondu sans vidéo. Ta vidéo du jour n’a pas été comptée : réessaie.');
+      if (videoTask && !videoCount) throw serverFailure('Muse a répondu sans vidéo. Elle n’a pas été comptée : réessaie.');
       if (videoTask) refreshVideoQuota();
       recordUsage(accountKey, content, assistant.content, donePayload);
       notifyIfHidden(videoCount ? 'Ta vidéo est prête' : (imageCount ? 'Ton image est prête' : 'Réponse de NathGPT'), imageCount ? title : displayAssistantContent(assistant.content).replace(/\s+/g, ' ').slice(0, 140), id);
     }
   }
+  let pendingRequestId = null;
+  // App en arrière-plan pendant une réponse : le serveur enverra une notification push à la fin.
+  document.addEventListener('visibilitychange', () => {
+    if (!pendingRequestId) return;
+    fetch('/api/chat/visibility', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: pendingRequestId, hidden: document.visibilityState === 'hidden' }) }).catch(() => {});
+  });
   // Fichiers joints : lus en base64 puis envoyés avec le message jusqu'à ChatGPT.
   const MAX_FILE_BYTES = 15 * 1024 * 1024;
   const MAX_FILES_TOTAL_BYTES = 25 * 1024 * 1024;
@@ -1004,22 +1045,25 @@
     for (const name of ['profile']) { $(`${name}-menu`).hidden = true; $(`${name}-button`).setAttribute('aria-expanded', 'false'); }
   }
   let videoLeft = null;
-  let videoQuota = { limit: 1, unlimited: false };
+  let videoUnlimited = false;
+  let videoSeconds = 10;
   function videoPlaceholder() {
-    if (videoQuota.unlimited) return 'Décris la vidéo à créer… (illimité pour toi)';
-    if (videoLeft === 0) return 'Vidéos du jour déjà utilisées : reviens demain';
-    const limit = videoQuota.limit || 1;
-    if (limit === 1) return `Décris la vidéo à créer… (1 par jour${videoLeft === 1 ? ', elle est dispo' : ''})`;
-    return `Décris la vidéo à créer… (${limit} par jour${typeof videoLeft === 'number' ? `, il en reste ${videoLeft}` : ''})`;
+    if (videoUnlimited) return 'Décris la vidéo à créer… (illimité pour toi)';
+    if (videoLeft === 0) return 'Plus de vidéo dispo pour l’instant : regarde « Utilisation »';
+    const cost = videoSeconds / 10;
+    if (typeof videoLeft === 'number' && videoLeft < cost) return `Il te reste ${videoLeft} vidéo${videoLeft > 1 ? 's' : ''} : ${videoSeconds} s en coûte ${cost}`;
+    return `Décris la vidéo à créer…${typeof videoLeft === 'number' ? ` (il t’en reste ${videoLeft}${cost > 1 ? `, ${videoSeconds} s en coûte ${cost}` : ''})` : ''}`;
   }
   async function refreshVideoQuota() {
     try {
-      const quota = await api('/api/video/quota');
-      videoLeft = typeof quota.left === 'number' ? quota.left : null;
-      videoQuota = { limit: typeof quota.limit === 'number' ? quota.limit : 1, unlimited: Boolean(quota.unlimited) };
-    } catch { videoLeft = null; }
+      const data = await api('/api/usage');
+      const windows = Object.values(data.usage?.video || {});
+      const lefts = windows.map((item) => item.left).filter((value) => typeof value === 'number');
+      videoUnlimited = windows.length > 0 && windows.every((item) => item.unlimited);
+      videoLeft = lefts.length ? Math.min(...lefts) : null;
+    } catch { videoLeft = null; videoUnlimited = false; }
     $('video-toggle').dataset.left = videoLeft === null ? '' : String(videoLeft);
-    $('video-toggle').title = videoQuota.unlimited ? 'Créer une vidéo avec Muse (illimité)' : (videoLeft === 0 ? 'Vidéos du jour déjà utilisées' : `Créer une vidéo avec Muse (${videoQuota.limit} par jour)`);
+    $('video-toggle').title = videoUnlimited ? 'Créer une vidéo avec Muse (illimité)' : (videoLeft === 0 ? 'Plus de vidéo dispo pour l’instant' : 'Créer une vidéo avec Muse');
     if (mode === 'Video') $('message-input').placeholder = videoPlaceholder();
   }
   function setMode(next) {
@@ -1030,6 +1074,7 @@
       $(id).classList.toggle('is-on', mode === value);
     }
     $('message-input').placeholder = mode === 'Image' ? 'Décris l’image à créer…' : (mode === 'Video' ? videoPlaceholder() : 'Écris à NathGPT…');
+    $('video-options').hidden = mode !== 'Video';
     if (mode === 'Video') refreshVideoQuota();
     hideModeWarning();
     closeMenu();
@@ -1037,6 +1082,57 @@
   }
   $('image-toggle').addEventListener('click', () => setMode(mode === 'Image' ? 'Agent' : 'Image'));
   $('video-toggle').addEventListener('click', () => setMode(mode === 'Video' ? 'Agent' : 'Video'));
+  $('video-options').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-seconds]');
+    if (chip) {
+      videoSeconds = [10, 20, 30, 40].includes(Number(chip.dataset.seconds)) ? Number(chip.dataset.seconds) : 10;
+      if (mode === 'Video') $('message-input').placeholder = videoPlaceholder();
+      $('video-options').querySelectorAll('[data-seconds]').forEach((button) => button.classList.toggle('is-on', button === chip));
+      return;
+    }
+    if (event.target.closest('#video-ref')) {
+      $('file-input').accept = 'image/*';
+      $('file-input').click();
+      setTimeout(() => { $('file-input').accept = ''; }, 1500);
+    }
+  });
+
+  // ----- Menu « Utilisation » (façon Claude) -----
+  const USAGE_KINDS = [['chat', 'Messages'], ['image', 'Images'], ['video', 'Vidéos']];
+  function formatReset(seconds) {
+    const ms = seconds * 1000 - Date.now();
+    if (ms <= 0) return 'maintenant';
+    const hours = Math.floor(ms / 3600000);
+    const minutes = Math.floor((ms % 3600000) / 60000);
+    if (hours < 24) return hours ? `dans ${hours} h ${String(minutes).padStart(2, '0')}` : `dans ${minutes} min`;
+    return new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }).format(new Date(seconds * 1000));
+  }
+  function usageRow(label, info) {
+    if (!info) return '';
+    const used = Number(info.used) || 0;
+    if (info.unlimited) {
+      return `<div class="usage-row"><div class="usage-row-head"><span>${label}</span><span class="usage-num">Illimité</span></div><div class="usage-bar is-unlimited"><span></span></div><small>${used} utilisé${used > 1 ? 's' : ''}</small></div>`;
+    }
+    const limit = Number(info.limit) || 0;
+    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 100;
+    const tone = pct >= 100 ? 'bad' : (pct >= 80 ? 'busy' : '');
+    return `<div class="usage-row"><div class="usage-row-head"><span>${label}</span><span class="usage-num">${used} / ${limit}</span></div><div class="usage-bar ${tone}" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="transform:scaleX(${pct / 100})"></span></div><small>${pct} % utilisés · remise à zéro ${escapeHtml(formatReset(info.reset))}</small></div>`;
+  }
+  function renderUsageDialog(data) {
+    const usage = data?.usage || {};
+    $('usage-body').innerHTML = USAGE_KINDS.map(([kind, label]) => `<section class="usage-kind"><h3>${label}</h3>${usageRow('Aujourd’hui', usage[kind]?.jour)}${usageRow('Cette semaine', usage[kind]?.semaine)}</section>`).join('')
+      + '<p class="usage-note">Chaque tranche de 10 s compte pour une vidéo : 40 s = 4 vidéos. Les vidéos sont gardées 1 h et les images 4 h.</p>';
+  }
+  async function openUsage() {
+    closeMenu();
+    $('usage-body').innerHTML = '<p class="admin-empty">Chargement…</p>';
+    $('usage-dialog').showModal();
+    try { renderUsageDialog(await api('/api/usage')); }
+    catch (error) { $('usage-body').innerHTML = `<p class="admin-empty">${escapeHtml(error.message)}</p>`; }
+  }
+  $('usage-button').addEventListener('click', openUsage);
+  $('usage-close').addEventListener('click', () => $('usage-dialog').close());
+  $('usage-dialog').addEventListener('click', (event) => { if (event.target === $('usage-dialog')) $('usage-dialog').close(); });
   // « Modifier » sous une image : le prochain message décrit la modification à appliquer.
   function startImageEdit(button) {
     setMode('Agent');
@@ -1178,7 +1274,7 @@
     }).join('');
   }
   async function refreshMuse() {
-    if (!videoAccounts.length) refreshVideos();
+    if (!limitData) refreshLimits();
     try { renderMuse(await api('/api/admin/muse')); }
     catch (error) { $('muse-accounts').innerHTML = `<p class="admin-empty">Quota indisponible : ${escapeHtml(error.message)}</p>`; }
   }
@@ -1201,62 +1297,74 @@
     } catch (error) { adminMessage(error.message, 'is-error'); await refreshMuse(); }
   });
 
-  // ----- Vidéos par personne -----
-  let videoAccounts = [];
-  let videoDefault = 1;
-  const videoLimitText = (limit) => (limit < 0 ? 'illimité' : `${limit} vidéo${limit > 1 ? 's' : ''} par jour`);
-  function renderVideoCurrent() {
-    const item = videoAccounts.find((entry) => entry.key === $('video-account').value);
-    if (!item) { $('video-current').textContent = ''; return; }
-    $('video-current').textContent = `${videoLimitText(item.limit)}${item.custom ? '' : ' (par défaut)'} · ${item.used} faite${item.used > 1 ? 's' : ''} aujourd’hui`;
-    const kind = !item.custom ? 'default' : item.limit < 0 ? 'unlimited' : 'number';
-    $('video-kind').querySelectorAll('button').forEach((button) => button.classList.toggle('is-active', button.dataset.kind === kind));
-    $('video-number-field').hidden = kind !== 'number';
-    if (kind === 'number') $('video-number').value = String(item.limit);
+  // ----- Limites par personne : messages, images, vidéos ; par jour et par semaine -----
+  let limitData = null;
+  const LIMIT_WINDOWS = [['jour', 'Par jour'], ['semaine', 'Par semaine']];
+  function limitCell(kind, window, info, fallback, isDefault) {
+    const unlimited = isDefault ? info < 0 : Boolean(info?.custom && info.unlimited);
+    const value = isDefault ? (info < 0 ? '' : String(info)) : (info?.custom && !info.unlimited ? String(info.limit) : '');
+    const placeholder = fallback < 0 ? '∞' : String(fallback ?? '');
+    const used = isDefault ? '' : `<small>${Number(info?.used) || 0} utilisé${(Number(info?.used) || 0) > 1 ? 's' : ''}</small>`;
+    return `<td><div class="limit-cell"><input type="number" min="0" max="100000" step="1" inputmode="numeric" data-k="${kind}" data-w="${window}" value="${value}" placeholder="${escapeHtml(placeholder)}"${unlimited ? ' disabled' : ''} aria-label="${kind} ${window}"><button type="button" class="limit-inf${unlimited ? ' is-on' : ''}" data-inf aria-pressed="${unlimited}" title="Illimité">∞</button></div>${used}</td>`;
   }
-  async function refreshVideos() {
+  function renderLimits() {
+    if (!limitData) return;
+    const person = limitData.accounts.find((item) => item.key === $('limit-account').value);
+    const isDefault = !person;
+    $('limit-table').innerHTML = `<thead><tr><th></th>${LIMIT_WINDOWS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${USAGE_KINDS.map(([kind, label]) => `<tr><th>${label}</th>${LIMIT_WINDOWS.map(([window]) => limitCell(kind, window,
+      isDefault ? limitData.defaults?.[kind]?.[window] : person.usage?.[kind]?.[window],
+      isDefault ? limitData.builtin?.[kind]?.[window] : limitData.defaults?.[kind]?.[window], isDefault)).join('')}</tr>`).join('')}</tbody>`;
+    $('limit-hint').textContent = isDefault ? 'Limites de tout le monde · en gris : valeur d’origine · ∞ = illimité' : 'En gris : limite par défaut · ∞ = illimité';
+    const custom = limitData.accounts.filter((item) => USAGE_KINDS.some(([kind]) => LIMIT_WINDOWS.some(([window]) => item.usage?.[kind]?.[window]?.custom)));
+    $('limit-custom').innerHTML = custom.length
+      ? custom.map((item) => `<li><span>${escapeHtml(item.pseudo)}</span><code>${escapeHtml(USAGE_KINDS.flatMap(([kind, label]) => LIMIT_WINDOWS
+        .filter(([window]) => item.usage[kind][window].custom)
+        .map(([window]) => `${label.toLowerCase()} ${window === 'jour' ? '/jour' : '/sem.'} ${item.usage[kind][window].unlimited ? '∞' : item.usage[kind][window].limit}`)).join(' · '))}</code></li>`).join('')
+      : '<li class="admin-empty">Personne n’a de limite spéciale</li>';
+  }
+  async function refreshLimits() {
     try {
-      const data = await api('/api/admin/videos');
-      videoAccounts = data.accounts || [];
-      videoDefault = data.default ?? 1;
-      const current = $('video-account').value;
-      $('video-account').innerHTML = videoAccounts.map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.pseudo)}</option>`).join('');
-      if (videoAccounts.some((item) => item.key === current)) $('video-account').value = current;
-      const custom = videoAccounts.filter((item) => item.custom);
-      $('video-custom').innerHTML = custom.length
-        ? custom.map((item) => `<li><span>${escapeHtml(item.pseudo)}</span><code>${escapeHtml(videoLimitText(item.limit))}</code></li>`).join('')
-        : `<li class="admin-empty">Tout le monde : ${escapeHtml(videoLimitText(videoDefault))}</li>`;
-      renderVideoCurrent();
-    } catch (error) { $('video-current').textContent = error.message; }
+      limitData = await api('/api/admin/usage');
+      const current = $('limit-account').value;
+      $('limit-account').innerHTML = '<option value="">Tout le monde (par défaut)</option>' + limitData.accounts.map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.pseudo)}</option>`).join('');
+      $('limit-account').value = limitData.accounts.some((item) => item.key === current) ? current : '';
+      renderLimits();
+    } catch (error) { showLimitMessage(error.message, 'is-error'); }
   }
-  $('video-account').addEventListener('change', renderVideoCurrent);
-  $('video-kind').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-kind]');
+  $('limit-account').addEventListener('change', renderLimits);
+  $('limit-table').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-inf]');
     if (!button) return;
-    $('video-kind').querySelectorAll('button').forEach((item) => item.classList.toggle('is-active', item === button));
-    $('video-number-field').hidden = button.dataset.kind !== 'number';
-    if (button.dataset.kind === 'number') $('video-number').focus();
+    const on = !button.classList.contains('is-on');
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-pressed', String(on));
+    const input = button.parentElement.querySelector('input');
+    input.disabled = on;
+    if (!on) input.focus();
   });
-  $('video-save').addEventListener('click', async () => {
-    const key = $('video-account').value;
-    const kind = $('video-kind').querySelector('.is-active')?.dataset.kind || 'default';
-    let limit = null;
-    if (kind === 'unlimited') limit = -1;
-    if (kind === 'number') {
-      limit = Number.parseInt($('video-number').value, 10);
-      if (!Number.isInteger(limit) || limit < 0 || limit > 1000) { showVideoMessage('Entre un nombre de 0 à 1000.', 'is-error'); return; }
+  $('limit-save').addEventListener('click', async () => {
+    const key = $('limit-account').value || null;
+    const changes = [];
+    for (const input of $('limit-table').querySelectorAll('input[data-k]')) {
+      let limit = null;
+      if (input.parentElement.querySelector('[data-inf]').classList.contains('is-on')) limit = -1;
+      else if (input.value.trim() !== '') {
+        limit = Number.parseInt(input.value, 10);
+        if (!Number.isInteger(limit) || limit < 0 || limit > 100000) { showLimitMessage('Entre des nombres entre 0 et 100000.', 'is-error'); input.focus(); return; }
+      }
+      changes.push({ kind: input.dataset.k, window: input.dataset.w, limit });
     }
-    $('video-save').disabled = true;
+    $('limit-save').disabled = true;
     try {
-      await api('/api/admin/videos', { method: 'POST', body: JSON.stringify({ account_key: key, limit }) });
-      const pseudo = videoAccounts.find((item) => item.key === key)?.pseudo || 'ce compte';
-      showVideoMessage(`${pseudo} : ${limit === null ? `limite par défaut (${videoLimitText(videoDefault)})` : videoLimitText(limit)}`, '');
-      await refreshVideos();
-    } catch (error) { showVideoMessage(error.message, 'is-error'); }
-    finally { $('video-save').disabled = false; }
+      for (const change of changes) await api('/api/admin/usage', { method: 'POST', body: JSON.stringify({ account_key: key, ...change }) });
+      const pseudo = key ? (limitData.accounts.find((item) => item.key === key)?.pseudo || 'Ce compte') : 'Tout le monde';
+      showLimitMessage(`${pseudo} : limites enregistrées`, '');
+      await refreshLimits();
+    } catch (error) { showLimitMessage(error.message, 'is-error'); }
+    finally { $('limit-save').disabled = false; }
   });
-  function showVideoMessage(text, tone) {
-    const box = $('video-message');
+  function showLimitMessage(text, tone) {
+    const box = $('limit-message');
     box.hidden = false;
     box.textContent = text;
     box.className = `admin-message ${tone}`;

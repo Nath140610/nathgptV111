@@ -50,6 +50,8 @@ def mock_transport(status=200, chunks=None, content_type='text/event-stream'):
     streams = []
 
     def handler(request):
+        if request.url.path == '/usage':  # limites d'utilisation : VM muette ici, le site laisse passer
+            return httpx.Response(404)
         requests.append(request)
         stream = ChunkStream(chunks or [b'event: delta\ndata: {"text":"Bonjour"}\n\nevent: done\ndata: {}\n\n'])
         streams.append(stream)
@@ -83,7 +85,9 @@ def test_real_route_streams_normalizes_and_closes(tmp_path):
             assert 'event: done' in response.text
         assert streams[0].closed
         assert requests[0].headers['authorization'] == 'Bearer test-secret'
-        assert json.loads(requests[0].content) == {'prompt': 'Salut', 'conversation_id': 'conversation_1', 'stream': True, 'model': 'NGT2'}
+        sent = json.loads(requests[0].content)
+        assert len(sent.pop('owner')) == 24  # compte du site (limites d'utilisation)
+        assert sent == {'prompt': 'Salut', 'conversation_id': 'conversation_1', 'stream': True, 'model': 'NGT2'}
 
     run(scenario())
 
