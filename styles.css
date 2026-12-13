@@ -932,3 +932,7 @@ html.install-locked,html.install-locked body{overflow:hidden}
 .limit-cell input{min-width:0;flex:1}
 .limit-cell input::placeholder{color:#5f6e64}
 @media (max-width:700px){.limit-table td,.limit-table th{padding:6px 4px}.limit-table thead th:first-child,.limit-table tbody th{width:64px}.limit-inf{width:28px}}
+
+/* File d'attente */
+.assistant-status.is-queued{color:var(--text)}
+.assistant-status.is-queued::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:#e0b25b;vertical-align:middle}

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import httpx
+PASSWORD = "motdepasse1"
 from starlette.requests import Request
 
 from server import Settings, create_app
@@ -129,16 +130,68 @@ def test_authentication_error_and_unavailable(tmp_path):
         async with await site_client(tmp_path, transport) as client:
             await signup(client)
             response = await client.post('/api/chat', json={'prompt': 'Salut', 'conversation_id': 'conversation_1', 'stream': True})
-            assert response.status_code == 502
+            # La demande passe par la file d'attente : l'erreur arrive dans le flux SSE.
+            assert 'event: error' in response.text and 'refuse son authentification' in response.text
             assert 'test-secret' not in response.text
-        assert streams[0].closed
 
         def unavailable(_request):
             raise httpx.ConnectError('unavailable')
         async with await site_client(tmp_path / 'second', httpx.MockTransport(unavailable)) as client:
             await signup(client)
             response = await client.post('/api/chat', json={'prompt': 'Salut', 'conversation_id': 'conversation_2', 'stream': True})
-            assert response.status_code == 502
+            assert 'event: error' in response.text and 'Impossible de joindre NathGPT' in response.text
+
+    run(scenario())
+
+
+def test_file_d_attente_visible(tmp_path):
+    """Deux personnes en même temps : la seconde attend son tour et voit sa position ; Chromium pris ailleurs = on patiente."""
+    from server import Settings, create_app
+    order, busy = [], {'left': 1}
+    release = asyncio.Event()
+
+    async def handler(request):
+        if request.url.path == '/usage':
+            return httpx.Response(404)
+        body = json.loads(request.content)
+        if busy['left']:  # 1er appel : la VM fait encore une planche Cricut
+            busy['left'] -= 1
+            return httpx.Response(429, json={'error': {'code': 'busy', 'message': 'occupe'}})
+        order.append(body['prompt'])
+        if body['prompt'] == 'premier':
+            await release.wait()
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                              content=f'event: delta\ndata: {{"text":"ok {body["prompt"]}"}}\n\nevent: done\ndata: {{}}\n\n'.encode())
+
+    async def scenario():
+        import server
+        server_sleep = asyncio.sleep
+        async def fast_sleep(_):
+            await server_sleep(0.01)
+        server.asyncio.sleep = fast_sleep
+        try:
+            app = create_app(Settings('http://127.0.0.1:18765', 'test-secret', tmp_path / 'db.sqlite3'), transport=httpx.MockTransport(handler))
+            alice = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver', timeout=30)
+            bob = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver', timeout=30)
+            async with alice, bob:
+                await alice.post('/api/auth/signup', json={'pseudo': 'alice', 'password': PASSWORD})
+                await bob.post('/api/auth/signup', json={'pseudo': 'bobby', 'password': PASSWORD})
+                first = asyncio.create_task(alice.post('/api/chat', json={'prompt': 'premier', 'conversation_id': 'conversation_1', 'stream': True}))
+                while not order:
+                    await server_sleep(0.01)
+                second = asyncio.create_task(bob.post('/api/chat', json={'prompt': 'second', 'conversation_id': 'conversation_2', 'stream': True}))
+                for _ in range(100):
+                    if (await bob.get('/api/queue')).json()['waiting'] == 1:
+                        break
+                    await server_sleep(0.01)
+                assert (await bob.get('/api/queue')).json() == {'ok': True, 'running': 'chat', 'waiting': 1}
+                release.set()
+                a, b = await first, await second
+            assert '"busy":true' in a.text and 'ok premier' in a.text
+            assert '"position":1' in b.text and '"position":0' in b.text and 'ok second' in b.text
+            assert order == ['premier', 'second']
+        finally:
+            server.asyncio.sleep = server_sleep
 
     run(scenario())
 

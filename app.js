@@ -500,7 +500,7 @@
         const thinking = message.state === 'streaming';
         const isImage = thinking && (message.task === 'image' || message.task === 'video');
         const visual = isImage ? '<div class="image-processing-ring" data-image-ring="processing" aria-label="Traitement en cours"></div>' : `<div class="assistant-orb" data-thinking-orb="${thinking ? (message.content ? 'composing' : 'working') : 'breathing'}" aria-label="Statut de NathGPT"></div>`;
-        const status = thinking ? `<div class="assistant-status">${message.task === 'video' ? videoStatus(message) : (isImage ? 'Traitement de la demande…' : (message.content ? 'Rédige…' : 'Réfléchit…'))}</div>` : '';
+        const status = thinking ? `<div class="assistant-status${message.queue ? ' is-queued' : ''}">${escapeHtml(statusText(message))}</div>` : '';
         const displayContent = formattedMessage(chat, message);
         const content = displayContent ? `<div class="message-text assistant-markdown">${window.NathGPTMarkdown?.render(displayContent) || escapeHtml(displayContent)}</div>` : '';
         const error = message.error ? `<div class="message-error" role="alert">${escapeHtml(message.error)}</div>` : '';
@@ -598,11 +598,29 @@
     if (progress?.step === 'assemble') return `Assemblage des ${scenes} parties…`;
     return (message.seconds || 10) > 10 ? `Muse prépare ta vidéo de ${message.seconds} s… (${scenes * 2} à ${scenes * 4} min)` : 'Muse tourne ta vidéo… (1 à 4 min)';
   }
+  // File d'attente : une seule génération à la fois sur la VM.
+  const QUEUE_KINDS = { video: 'une vidéo', image: 'une image', chat: 'une réponse', other: 'une autre tâche' };
+  function queueText(queue) {
+    if (queue.busy) return 'NathGPT termine une autre tâche… tu passes juste après';
+    const position = Number(queue.position) || 0;
+    const doing = queue.running ? ` · ${QUEUE_KINDS[queue.running] || 'une demande'} en cours` : '';
+    if (position <= 1) return `Tu es le prochain${doing}`;
+    return `${position - 1} personne${position - 1 > 1 ? 's' : ''} avant toi${doing}`;
+  }
+  function statusText(message) {
+    if (message.queue) return queueText(message.queue);
+    if (message.task === 'video') return videoStatus(message);
+    if (message.task === 'image') return 'Traitement de la demande…';
+    return message.content ? 'Rédige…' : 'Réfléchit…';
+  }
   function setVideoStatus(chat, message) {
     if (chat.id !== activeId) return;
     const row = [...$('messages').querySelectorAll('[data-message-id]')].find((node) => node.dataset.messageId === message.id);
     const status = row?.querySelector('.assistant-status');
-    if (status) status.textContent = videoStatus(message);
+    if (status) {
+      status.textContent = statusText(message);
+      status.classList.toggle('is-queued', Boolean(message.queue));
+    }
   }
   function serverError(status, detail) {
     if (typeof detail === 'string' && detail) return detail;
@@ -762,6 +780,12 @@
           if (updated.id === activeId) renderWorkspace();
           continue;
         }
+        else if (event.event === 'queue') {
+          // position = demandes devant la tienne, génération en cours comprise ; 0 = c'est ton tour.
+          assistant.queue = Number(payload.position) > 0 || payload.busy ? { position: Number(payload.position) || 0, running: payload.running || null, busy: Boolean(payload.busy) } : null;
+          setVideoStatus(updated, assistant);
+          continue;
+        }
         else if (event.event === 'progress') {
           assistant.progress = { step: String(payload.step || ''), scene: Number(payload.scene) || 0, total: Number(payload.total) || 3 };
           setVideoStatus(updated, assistant);
@@ -799,6 +823,7 @@
       }
     } finally {
       assistant.state = 'done';
+      assistant.queue = null;
       pendingRequest = null;
       pendingRequestId = null;
       saveChats(updated.id); updateAssistant(updated, assistant); updateSendButton();

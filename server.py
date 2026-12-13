@@ -151,7 +151,7 @@ class RateGate:
                     bucket.popleft()
             if len(self.per_session[sid]) >= 12 or len(self.per_ip[ip]) >= 30:
                 raise HTTPException(429, detail="Trop de demandes. Réessayez dans une minute.", headers={"Retry-After": "60"})
-            if sid in self.active or self.global_active >= 3:
+            if sid in self.active or self.global_active >= 40:
                 raise HTTPException(429, detail="NathGPT est occupé. Réessayez dans un instant.", headers={"Retry-After": "5"})
             self.per_session[sid].append(now)
             self.per_ip[ip].append(now)
@@ -163,6 +163,69 @@ class RateGate:
             if sid in self.active:
                 self.active.remove(sid)
                 self.global_active -= 1
+
+
+class QueueCancelled(Exception):
+    """Demande retirée de la file (bouton « Arrêter »)."""
+
+
+class ChromiumQueue:
+    """File d'attente devant l'unique Chromium de la VM : une génération à la fois, dans l'ordre d'arrivée.
+    Chaque demande en attente reçoit sa position (« 2 personnes avant toi ») en direct."""
+
+    def __init__(self):
+        self.cond = asyncio.Condition()
+        self.waiting: list = []
+        self.running = None
+
+    def ahead(self, job) -> int:
+        return self.waiting.index(job) + (1 if self.running is not None else 0)
+
+    def _event(self, job) -> dict:
+        running = self.running
+        return {"position": self.ahead(job), "waiting": len(self.waiting),
+                "running": getattr(running, "task_kind", "chat") if running is not None else None}
+
+    async def enter(self, job, timeout: float = 1800) -> None:
+        async with self.cond:
+            self.waiting.append(job)
+            self.cond.notify_all()
+            last = None
+            try:
+                async with asyncio.timeout(timeout):
+                    while self.running is not None or self.waiting[0] is not job:
+                        if job.cancelled:
+                            raise QueueCancelled()
+                        event = self._event(job)
+                        if event != last:
+                            job.add("queue", event)
+                            last = event
+                        await self.cond.wait()
+            except BaseException:
+                self.waiting.remove(job)
+                self.cond.notify_all()
+                raise
+            self.waiting.pop(0)
+            self.running = job
+            self.cond.notify_all()
+        if last is not None:
+            job.add("queue", {"position": 0, "waiting": len(self.waiting), "running": None})  # c'est ton tour
+
+    async def leave(self, job) -> None:
+        async with self.cond:
+            if self.running is job:
+                self.running = None
+            elif job in self.waiting:
+                self.waiting.remove(job)
+            self.cond.notify_all()
+
+    async def wake(self) -> None:
+        async with self.cond:
+            self.cond.notify_all()
+
+    def snapshot(self) -> dict:
+        return {"running": getattr(self.running, "task_kind", None) if self.running is not None else None,
+                "waiting": len(self.waiting)}
 
 
 class AuthGate:
@@ -318,6 +381,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     else:
         store = SQLiteStore(settings.database_path)
     gate = RateGate()
+    chromium_queue = ChromiumQueue()
     auth_gate = AuthGate()
     client = NathGPTClient(settings.api_url, settings.api_token, transport=transport, model=settings.model)
     @asynccontextmanager
@@ -956,22 +1020,6 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if blocked:
             raise HTTPException(429, detail=blocked)
         await gate.acquire(sid, client_ip(request))
-        try:
-            http_client, upstream = await client.open_stream(
-                prompt, conversation_id, image=payload.get("mode") == "Image", files=files,
-                owner=image_folder(account["key"]), video=video_task, video_seconds=seconds)
-        except UpstreamStatusError as error:
-            await gate.release(sid)
-            raise upstream_error(error.status_code, error.code) from None
-        except httpx.TimeoutException:
-            await gate.release(sid)
-            raise HTTPException(504, detail="NathGPT a mis trop de temps à répondre.") from None
-        except (httpx.HTTPError, SSEProtocolError):
-            await gate.release(sid)
-            raise HTTPException(502, detail="Impossible de joindre NathGPT.") from None
-        except BaseException:
-            await gate.release(sid)
-            raise
 
         async def record_usage(answer: str, done: dict) -> dict:
             """Compteur d'économies côté serveur : tokens annoncés, sinon estimés."""
@@ -1022,6 +1070,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             return {"url": f"/api/videos/{name}", "mime_type": mime_type, "filename": data.get("filename") or name}
 
         job = ChatJob(conversation_id)
+        job.task_kind = "video" if video_task else usage_kind
         jobs[(account["key"], request_id)] = job
         push_subject = str(request.base_url).rstrip("/")
 
@@ -1053,7 +1102,29 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     return {**done, "account_tokens_used": image_total, "usage_estimated": account["usage_estimated"]}
                 return done
 
+            http_client = upstream = None
             try:
+                await chromium_queue.enter(job)
+                # La VM peut encore être prise par autre chose (planche Cricut…) : on patiente au lieu d'échouer.
+                waited = 0
+                while True:
+                    try:
+                        http_client, upstream = await client.open_stream(
+                            prompt, conversation_id, image=payload.get("mode") == "Image", files=files,
+                            owner=image_folder(account["key"]), video=video_task, video_seconds=seconds)
+                        break
+                    except UpstreamStatusError as error:
+                        if error.status_code == 429 and error.code == "busy" and waited < 900 and not job.cancelled:
+                            if not waited:
+                                job.add("queue", {"position": 0, "waiting": 0, "running": "other", "busy": True})
+                            await asyncio.sleep(5)
+                            waited += 5
+                            continue
+                        job.add("error", {"code": error.code or "upstream_error",
+                                          "message": upstream_error(error.status_code, error.code).detail})
+                        return
+                if waited:
+                    job.add("queue", {"position": 0, "waiting": 0, "running": None})
                 async with asyncio.timeout((720 if seconds == 10 else 300 + 330 * (seconds // 10)) if video_task else 360):
                     async for kind, data in client.events(upstream):
                         if kind == "delta":
@@ -1077,17 +1148,22 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                         if kind in ("done", "error"):
                             return
                 job.add("done", await finish_usage({}))
+            except QueueCancelled:
+                job.add("error", {"code": "cancelled", "message": "Demande retirée de la file d’attente."})
             except (TimeoutError, httpx.TimeoutException):
                 job.add("error", {"code": "timeout", "message": "NathGPT a mis trop de temps à répondre."})
             except (httpx.HTTPError, SSEProtocolError):
-                job.add("error", {"code": "upstream_error", "message": "Connexion à NathGPT interrompue."})
+                job.add("error", {"code": "upstream_error", "message": "Impossible de joindre NathGPT."})
             except Exception:
                 LOG.exception("Réponse NathGPT interrompue")
                 job.add("error", {"code": "upstream_error", "message": "Connexion à NathGPT interrompue."})
             finally:
                 job.finish()
-                await upstream.aclose()
-                await http_client.aclose()
+                await chromium_queue.leave(job)
+                if upstream is not None:
+                    await upstream.aclose()
+                if http_client is not None:
+                    await http_client.aclose()
                 await gate.release(sid)
                 asyncio.create_task(notify_done())
 
@@ -1127,12 +1203,20 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if not job or job.finished:
             return {"ok": True, "cancelled": False}
         job.cancelled = True
+        if job in chromium_queue.waiting:
+            await chromium_queue.wake()
+            return {"ok": True, "cancelled": True}
         try:
             response = await client.admin("POST", "/v1/cancel", {"conversation_id": job.conversation_id}, read_timeout=10)
             cancelled = response.status_code == 200 and response.json().get("cancelled") is True
         except (httpx.HTTPError, ValueError):
             cancelled = False
         return {"ok": True, "cancelled": cancelled}
+
+    @app.get("/api/queue")
+    async def queue_state(request: Request):
+        await current_account(request)
+        return {"ok": True, **chromium_queue.snapshot()}
 
     @app.post("/api/chat/visibility")
     async def chat_visibility(request: Request):
