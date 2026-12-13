@@ -594,9 +594,8 @@
   function videoStatus(message) {
     const progress = message.progress;
     const scenes = progress?.total || Math.round((message.seconds || 10) / 10);
-    if (progress?.step === 'plan') return `Muse découpe ta vidéo en ${scenes} scènes…`;
-    if (progress?.step === 'scene') return `Scène ${progress.scene}/${scenes} en cours… (1 à 4 min chacune)`;
-    if (progress?.step === 'assemble') return `Assemblage des ${scenes} scènes…`;
+    if (progress?.step === 'scene') return progress.scene > 1 ? `Muse continue la vidéo : partie ${progress.scene}/${scenes}… (1 à 4 min chacune)` : `Partie 1/${scenes} en cours… (1 à 4 min chacune)`;
+    if (progress?.step === 'assemble') return `Assemblage des ${scenes} parties…`;
     return (message.seconds || 10) > 10 ? `Muse prépare ta vidéo de ${message.seconds} s… (${scenes * 2} à ${scenes * 4} min)` : 'Muse tourne ta vidéo… (1 à 4 min)';
   }
   function setVideoStatus(chat, message) {
