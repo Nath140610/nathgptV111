@@ -393,7 +393,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return account
 
     @app.get("/api/health")
-    @app.get("/health")
+    @app.api_route("/health", methods=["GET", "HEAD"])
     async def health():
         return {"status": "ok", "api_configured": bool(client.token), "storage": store.kind, "model": client.model}
 
@@ -1136,7 +1136,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raise HTTPException(404, detail="Réponse introuvable.")
         return job.summary()
 
-    @app.get("/{filename:path}")
+    # GET + HEAD : les moniteurs (UptimeRobot…) testent souvent en HEAD.
+    @app.api_route("/{filename:path}", methods=["GET", "HEAD"])
     async def static(filename: str):
         name = STATIC_FILES.get(filename)
         if not name:

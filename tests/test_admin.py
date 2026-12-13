@@ -166,3 +166,13 @@ def test_admin_muse_quota(tmp_path):
             assert (await client.post('/api/admin/muse/compte1/reset')).status_code == 200
             assert (await client.post('/api/admin/muse/x%20y/reset')).status_code in (400, 404)
     asyncio.run(run())
+
+
+def test_head_pour_les_moniteurs(tmp_path):
+    """UptimeRobot teste en HEAD : la page d'accueil et /health ne doivent pas renvoyer 405."""
+    from fastapi.testclient import TestClient
+    import server
+    app = server.create_app(server.Settings(database_path=tmp_path / "t.sqlite3"))
+    with TestClient(app) as client:
+        assert client.head("/").status_code == 200
+        assert client.head("/health").status_code == 200
