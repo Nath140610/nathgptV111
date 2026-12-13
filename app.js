@@ -1405,7 +1405,8 @@
         ${gauge}
         <dl><div><dt>Aujourd’hui</dt><dd>${item.messages_jour} msg · ${item.images_jour} img</dd></div><div><dt>Semaine</dt><dd>${item.messages_semaine} msg · ${item.images_semaine} img</dd></div><div><dt>Total</dt><dd>${item.messages_total} msg</dd></div><div><dt>Dernier usage</dt><dd>${escapeHtml(formatAgo(item.dernier))}</dd></div></dl>
         ${item.limite_atteinte ? `<p class="muse-limit">${escapeHtml(item.limite?.texte || 'Muse a signalé une limite atteinte.')}</p><button type="button" class="muse-reset" data-muse-reset="${escapeHtml(item.nom)}">Remettre dans la rotation</button>` : ''}
-        ${item.valide === false ? '<p class="muse-limit">Reconnecte ce compte avec 08_CONNEXION_MUSE.bat (choix 1).</p>' : ''}
+        ${item.valide === false ? `<p class="muse-limit">${escapeHtml(item.erreur || 'Session expirée')} : reconnecte ce compte avec 08_CONNEXION_MUSE.bat (choix 1).</p>` : ''}
+        ${item.valide !== false && (item.doublon || []).length ? `<p class="muse-limit">Même jauge exactement que ${escapeHtml(item.doublon.join(', '))} : c’est sans doute la même session Muse. Reconnecte le compte qui n’est pas le bon avec 08_CONNEXION_MUSE.bat (choix 1).</p>` : ''}
       </article>`;
     }).join('');
   }

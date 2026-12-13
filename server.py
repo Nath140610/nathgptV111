@@ -581,7 +581,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
                 "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite",
                 "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle", "restant_semaine_pct",
-                "bonus_restant_pct", "reset_le", "vitesse_h")
+                "bonus_restant_pct", "reset_le", "vitesse_h", "doublon")
         accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
         estimate = data.get("estimation") if isinstance(data.get("estimation"), dict) else None
         return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
