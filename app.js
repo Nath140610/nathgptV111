@@ -1082,7 +1082,7 @@
     try {
       const data = await api('/api/usage');
       const windows = Object.values(data.usage?.video || {});
-      const lefts = windows.map((item) => item.left).filter((value) => typeof value === 'number');
+      const lefts = windows.map((item) => (typeof item.left === 'number' ? item.left + (Number(item.tickets) || 0) : null)).filter((value) => typeof value === 'number');
       videoUnlimited = windows.length > 0 && windows.every((item) => item.unlimited);
       videoLeft = lefts.length ? Math.min(...lefts) : null;
     } catch { videoLeft = null; videoUnlimited = false; }
@@ -1142,9 +1142,13 @@
     const tone = pct >= 100 ? 'bad' : (pct >= 80 ? 'busy' : '');
     return `<div class="usage-row"><div class="usage-row-head"><span>${label}</span><span class="usage-num">${used} / ${limit}</span></div><div class="usage-bar ${tone}" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="transform:scaleX(${pct / 100})"></span></div><small>${pct} % utilisés · remise à zéro ${escapeHtml(formatReset(info.reset))}</small></div>`;
   }
+  function ticketLine(info) {
+    const n = Number(info?.tickets) || 0;
+    return n > 0 ? `<p class="usage-tickets">${icon('gauge', 14)} ${n} ticket${n > 1 ? 's' : ''} en plus · utilisé${n > 1 ? 's' : ''} quand la limite est atteinte</p>` : '';
+  }
   function renderUsageDialog(data) {
     const usage = data?.usage || {};
-    $('usage-body').innerHTML = USAGE_KINDS.map(([kind, label]) => `<section class="usage-kind"><h3>${label}</h3>${usageRow('Aujourd’hui', usage[kind]?.jour)}${usageRow('Cette semaine', usage[kind]?.semaine)}</section>`).join('')
+    $('usage-body').innerHTML = USAGE_KINDS.map(([kind, label]) => `<section class="usage-kind"><h3>${label}</h3>${usageRow('Aujourd’hui', usage[kind]?.jour)}${usageRow('Cette semaine', usage[kind]?.semaine)}${ticketLine(usage[kind]?.jour)}</section>`).join('')
       + '<p class="usage-note">Chaque tranche de 10 s compte pour une vidéo : 40 s = 4 vidéos. Les vidéos sont gardées 1 h et les images 4 h.</p>';
   }
   async function openUsage() {

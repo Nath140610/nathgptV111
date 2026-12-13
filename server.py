@@ -918,10 +918,86 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         await store.mark_notice_seen(account["key"], notice_id)
         return {"ok": True}
 
+    # ----- Vidéos longues ratées : récupérées chez Muse, remises dans la conversation, + un ticket -----
+    rescuing: set[str] = set()
+    RESCUE_SKIP = re.compile(r"arrêt|retir|limite|pas assez|il te reste|quota|invalide|durée", re.I)
+
+    def rescue_candidates(conversations: list[dict]) -> list[tuple[str, str, int]]:
+        found = []
+        for conv in conversations:
+            for message in conv.get("messages") or []:
+                if (isinstance(message, dict) and message.get("role") == "assistant" and message.get("task") == "video"
+                        and message.get("seconds") in (20, 30, 40, 50, 60) and message.get("error")
+                        and not message.get("videos") and not message.get("rescue")
+                        and not RESCUE_SKIP.search(str(message.get("error")))
+                        and isinstance(message.get("id"), str) and CONVERSATION_RE.fullmatch(message["id"])):
+                    found.append((conv["id"], message["id"], int(message["seconds"])))
+        return found
+
+    async def rescue_video(account_key: str, conversation_id: str, message_id: str, seconds: int, subject: str) -> None:
+        tag = f"{conversation_id}/{message_id}"
+        if tag in rescuing:
+            return
+        rescuing.add(tag)
+        try:
+            body = {"conversation_id": conversation_id, "message_id": message_id, "seconds": seconds,
+                    "owner": image_folder(account_key)}
+            data = None
+            for _ in range(120):   # Chromium occupé : on réessaie pendant ~30 min
+                response = await client.admin("POST", "/admin/rescue", body, read_timeout=900)
+                if response.status_code == 429:
+                    await asyncio.sleep(15)
+                    continue
+                data = response.json() if response.status_code == 200 else None
+                break
+            if not isinstance(data, dict) or not data.get("ok"):
+                return
+            meta = {"prompt": "Vidéo récupérée", "conversation_id": conversation_id}
+            videos = []
+            for video in data.get("videos") or []:
+                try:
+                    raw = base64.b64decode(video.get("base64", ""), validate=True)
+                except (binascii.Error, ValueError):
+                    continue
+                kind = "mp4" if raw[4:8] == b"ftyp" else ("webm" if raw[:4] == b"\x1aE\xdf\xa3" else None)
+                if not kind or len(raw) > MAX_VIDEO_BYTES:
+                    continue
+                name = f"{uuid.uuid4().hex}.{kind}"
+                try:
+                    await vm_save_image(account_key, name, raw, meta)
+                except StoreError:
+                    continue
+                videos.append({"url": f"/api/videos/{name}", "filename": str(video.get("filename") or name)})
+            for conv in await store.list_conversations(account_key):
+                if conv.get("id") != conversation_id:
+                    continue
+                messages = conv.get("messages") or []
+                for message in messages:
+                    if isinstance(message, dict) and message.get("id") == message_id:
+                        message["rescue"] = "done" if videos else "ticket"
+                        message["videos"] = videos
+                        message["content"] = str(data.get("text") or "")
+                        message.pop("error", None)
+                now = int(time.time() * 1000)
+                await store.save_conversation(account_key, conversation_id, conv.get("title") or "Conversation",
+                                              messages, conv.get("created_at") or now, now)
+            title = "Ta vidéo a été récupérée" if videos else "Un ticket vidéo pour toi"
+            with contextlib.suppress(Exception):
+                await send_push(account_key, {"title": title, "body": str(data.get("text") or "")[:140],
+                                              "chatId": conversation_id, "tag": f"rescue-{message_id}"}, subject)
+        except Exception:
+            LOG.exception("Récupération de vidéo impossible")
+        finally:
+            rescuing.discard(tag)
+
     @app.get("/api/conversations")
     async def list_conversations(request: Request):
         account = await current_account(request)
-        return {"conversations": await store.list_conversations(account["key"])}
+        conversations = await store.list_conversations(account["key"])
+        subject = str(request.base_url).rstrip("/")
+        for conversation_id, message_id, seconds in rescue_candidates(conversations)[:3]:
+            asyncio.create_task(rescue_video(account["key"], conversation_id, message_id, seconds, subject))
+        return {"conversations": conversations}
 
     @app.put("/api/conversations/{conversation_id}")
     async def save_conversation(conversation_id: str, request: Request):
@@ -1289,6 +1365,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         for window in ("jour", "semaine"):
             info = ((usage or {}).get(kind) or {}).get(window) or {}
             left = info.get("left")
+            if isinstance(left, int):
+                left += int(info.get("tickets") or 0)   # tickets : vidéos offertes après un bug
             if isinstance(left, int) and left < cost:
                 limit = info.get("limit", 0)
                 one, many = USAGE_WORDS[kind]

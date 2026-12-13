@@ -986,4 +986,5 @@ html.install-locked,html.install-locked body{overflow:hidden}
 @media (max-width:700px){.stat-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.stat-rank li{grid-template-columns:72px 1fr;}.stat-rank code{grid-column:1/-1}}
 
 /* Quota Muse : total de tous les comptes */
+.usage-tickets{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:13px;color:var(--text-2, inherit)}
 .muse-total{grid-column:1/-1;border-style:solid}

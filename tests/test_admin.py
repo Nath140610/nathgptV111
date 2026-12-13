@@ -309,3 +309,50 @@ def test_galerie_et_statistiques(tmp_path):
             assert stats['people'][0] == {'pseudo': 'Compte supprimé', 'chat': 9, 'image': 0, 'video': 0, 'total': 9}
             assert stats['people'][1]['pseudo'] == 'admin' and stats['people'][1]['total'] == 6 and stats['muse'] == {'compte1': 4}
     asyncio.run(run())
+
+
+def test_video_ratee_recuperee_dans_la_conversation(tmp_path):
+    """Une vidéo de 60 s ratée revient dans la conversation (via Muse) et donne un ticket ; une vidéo arrêtée, non."""
+    import asyncio
+    import base64
+    import json
+    import httpx
+    from server import Settings, create_app
+    from services.store import image_folder
+
+    calls = []
+
+    def vm(request: httpx.Request):
+        if request.url.path == '/admin/rescue':
+            calls.append(json.loads(request.content))
+            mp4 = base64.b64encode(b'\x00\x00\x00\x18ftypmp42' + b'z' * 10).decode()
+            return httpx.Response(200, json={'ok': True, 'ticket': True, 'tickets': 6, 'text': 'Ta video de 60 s a ete recuperee.',
+                                             'videos': [{'mime_type': 'video/mp4', 'filename': 'video_60s.mp4', 'base64': mp4}]})
+        if request.method == 'PUT' and request.url.path.startswith('/storage/images/'):
+            return httpx.Response(200, json={'ok': True})
+        return httpx.Response(404)
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            await client.post('/api/auth/signup', json={'pseudo': 'nina', 'password': 'motdepasse1'})
+            messages = [
+                {'id': 'u1', 'role': 'user', 'content': 'un robot', 'task': 'video'},
+                {'id': 'message_a1', 'role': 'assistant', 'content': '', 'task': 'video', 'seconds': 60, 'state': 'done', 'error': 'Connexion à NathGPT interrompue.'},
+                {'id': 'message_a2', 'role': 'assistant', 'content': '', 'task': 'video', 'seconds': 30, 'state': 'done', 'error': 'Réponse arrêtée.'},
+            ]
+            r = await client.put('/api/conversations/conversation_1', json={'title': 'Robot', 'messages': messages, 'created_at': 1, 'updated_at': 2},
+                                 headers={'Origin': 'http://testserver'})
+            assert r.status_code == 200
+            await client.get('/api/conversations')
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                conv = (await client.get('/api/conversations')).json()['conversations'][0]
+                if conv['messages'][1].get('rescue'):
+                    break
+            assert calls == [{'conversation_id': 'conversation_1', 'message_id': 'message_a1', 'seconds': 60, 'owner': image_folder('nina')}]
+            done = conv['messages'][1]
+            assert done['rescue'] == 'done' and 'error' not in done and done['videos'][0]['url'].startswith('/api/videos/')
+            assert conv['messages'][2]['error'] == 'Réponse arrêtée.' and conv['updated_at'] > 2
+    asyncio.run(run())
