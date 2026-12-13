@@ -1007,7 +1007,7 @@
       const tone = pct === null ? '' : pct < 15 ? 'bad' : pct < 40 ? 'busy' : 'ok';
       const gauge = pct === null
         ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
-        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant cette semaine${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>`;
+        : `<div class="muse-gauge ${tone}"><span style="width:${pct}%"></span></div><small>${pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens left/i, 'restants'))}</small>` : ''}`;
       return `<article class="muse-card">
         <header><strong>${escapeHtml(item.nom)}</strong>${item.actif ? '<span class="muse-tag">actif</span>' : ''}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}
@@ -1027,6 +1027,17 @@
     button.disabled = true;
     try { await api(`/api/admin/muse/${encodeURIComponent(button.dataset.museReset)}/reset`, { method: 'POST' }); await refreshMuse(); }
     catch (error) { adminMessage(error.message, 'is-error'); button.disabled = false; }
+  });
+  $('muse-refresh').addEventListener('click', async () => {
+    const button = $('muse-refresh');
+    button.disabled = true;
+    adminMessage('Lecture de la jauge dans Muse…', '');
+    try {
+      const result = await api('/api/admin/muse/refresh', { method: 'POST' });
+      adminMessage(result.read ? 'Jauge Muse mise à jour (compte actif).' : 'Jauge introuvable dans Muse.', result.read ? '' : 'is-error');
+      await refreshMuse();
+    } catch (error) { adminMessage(error.message, 'is-error'); }
+    finally { button.disabled = false; }
   });
   let museRefreshedAt = 0;
   function refreshAdmin() {
