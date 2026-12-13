@@ -580,25 +580,29 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         data = (await admin_upstream("GET", "/admin/muse/quota")).json()
         keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
                 "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite",
-                "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle", "restant_semaine_pct")
+                "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle", "restant_semaine_pct",
+                "bonus_restant_pct", "reset_le", "vitesse_h")
         accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
+        estimate = data.get("estimation") if isinstance(data.get("estimation"), dict) else None
         return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
-                "pause_hours": data.get("pause_limite_heures"), "accounts": accounts}
+                "pause_hours": data.get("pause_limite_heures"), "accounts": accounts, "estimate": estimate,
+                "read_all_at": data.get("lu_tous_le")}
 
     @app.post("/api/admin/muse/refresh")
     async def admin_muse_refresh(request: Request):
-        """Relit la jauge « Usage » de Muse (compte actif) sur la VM."""
+        """Relit la jauge « Usage » de Muse de TOUS les comptes sur la VM (environ 20 s par compte)."""
         check_origin(request)
         await admin_account(request)
         try:
-            response = await client.admin("POST", "/admin/muse/quota/refresh", read_timeout=90)
+            response = await client.admin("POST", "/admin/muse/quota/refresh", read_timeout=300)
         except httpx.HTTPError:
             raise HTTPException(502, detail="La VM NathGPT ne répond pas.") from None
         if response.status_code == 429:
             raise HTTPException(409, detail="NathGPT répond à quelqu’un : réessaie dans un instant.")
         if response.status_code >= 400:
             raise HTTPException(502, detail="Lecture du quota Muse impossible.")
-        return {"ok": True, "read": response.json().get("lu") is True}
+        body = response.json()
+        return {"ok": True, "read": body.get("lu") is True, "accounts_read": [n for n in body.get("lus") or [] if isinstance(n, str)]}
 
     @app.post("/api/admin/muse/pin")
     async def admin_muse_pin(request: Request):

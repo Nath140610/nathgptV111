@@ -1361,25 +1361,45 @@
       $('muse-accounts').innerHTML = '<p class="admin-empty">Aucun compte Muse. Ajoute-en un avec <strong>08_CONNEXION_MUSE.bat</strong> sur ton PC.</p>';
       return;
     }
-    // Tous les comptes ensemble (tokens en plus compris) : moyenne de « utilisé » sur les jauges lues.
-    const read = accounts.filter((item) => typeof item.restant_pct === 'number');
-    const leftAll = read.length ? read.reduce((total, item) => total + Math.max(0, Math.min(100, item.restant_pct)), 0) / read.length : null;
-    const usedAll = leftAll === null ? null : 100 - leftAll;
-    const leftLabel = leftAll === null ? '' : (leftAll > 0 && leftAll < 1 ? '< 1' : String(Math.round(leftAll)));
-    const usedLabel = leftAll === null ? '' : (usedAll > 0 && usedAll < 1 ? '< 1' : String(100 - Math.round(leftAll)));
-    const allTone = usedAll === null ? '' : usedAll > 85 ? 'bad' : usedAll > 60 ? 'busy' : 'ok';
-    const summary = usedAll === null ? '' : `<article class="muse-card muse-total">
-        <header><strong>Tous les comptes</strong><span class="admin-chip ${allTone} muse-state"><strong>${usedLabel} % utilisés</strong></span></header>
-        <div class="muse-gauge ${allTone}"><span style="width:${100 - usedAll}%"></span></div><code class="ascii-gauge ${allTone}" aria-hidden="true">[${'█'.repeat(Math.round((100 - usedAll) / 5))}${'░'.repeat(20 - Math.round((100 - usedAll) / 5))}]</code>
-        <small>${leftLabel} % restant au total · ${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length} · tokens en plus compris</small>
+    const clampPct = (value) => (typeof value === 'number' ? Math.max(0, Math.min(100, value)) : null);
+    const pctLabel = (value) => (value > 0 && value < 1 ? '< 1' : String(Math.round(value)));
+    const toneOf = (value) => (value < 15 ? 'bad' : value < 40 ? 'busy' : 'ok');
+    // Une barre : la semaine (remise à zéro chaque semaine) ou les tokens en plus (ne reviennent pas).
+    const bar = (label, value, note) => value === null ? '' : `<div class="muse-bar"><div class="muse-bar-head"><span>${label}</span><strong>${pctLabel(value)} % restant</strong></div><div class="muse-gauge ${toneOf(value)}"><span style="width:${value > 0 ? Math.max(value, 1) : 0}%"></span></div><code class="ascii-gauge ${toneOf(value)}" aria-hidden="true">[${'█'.repeat(Math.round(value / 5))}${'░'.repeat(20 - Math.round(value / 5))}]</code>${note ? `<small>${note}</small>` : ''}</div>`;
+    const when = (seconds) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }).format(new Date(seconds * 1000));
+    const day = (seconds) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' }).format(new Date(seconds * 1000));
+    // Estimation : au rythme des dernières heures, les comptes tiendront-ils jusqu'à leur remise à zéro ?
+    const estimate = data.estimate || {};
+    const rate = typeof estimate.vitesse_h === 'number' ? estimate.vitesse_h.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '';
+    const estimateText = {
+      insuffisant: ['bad', `Les comptes ne suffiront pas : au rythme actuel (${rate} % par heure), ils seront vides vers ${estimate.vide_le ? when(estimate.vide_le) : '?'}${estimate.prochain_reset ? `, avant la remise à zéro du ${day(estimate.prochain_reset)}` : ''}. Ajoute un compte ou ralentis les vidéos.`],
+      suffit: ['ok', `Ça tiendra : au rythme actuel (${rate} % par heure), les comptes arriveront à la remise à zéro du ${estimate.prochain_reset ? day(estimate.prochain_reset) : '?'}${typeof estimate.reste_moyen_pct === 'number' ? ` avec environ ${Math.round(estimate.reste_moyen_pct)} % restant chacun` : ''}.`],
+      relais: ['busy', `Le quota de la semaine sera vide vers ${estimate.vide_le ? when(estimate.vide_le) : '?'}${estimate.prochain_reset ? `, avant la remise à zéro du ${day(estimate.prochain_reset)}` : ''} (${rate} % par heure) : les tokens en plus prendront le relais.`],
+      large: ['ok', 'Ça tiendra largement : presque rien n’a été consommé ces dernières heures.'],
+      attente: ['', 'Estimation dans quelques heures : il faut au moins deux lectures de la jauge à une heure d’écart.'],
+    }[estimate.etat];
+    const read = accounts.filter((item) => item.valide !== false && typeof item.restant_semaine_pct === 'number');
+    const avg = (values) => (values.length ? values.reduce((total, value) => total + value, 0) / values.length : null);
+    const weekAll = avg(read.map((item) => clampPct(item.restant_semaine_pct)));
+    const bonusAll = avg(read.map((item) => clampPct(item.bonus_restant_pct)).filter((value) => value !== null));
+    const summary = weekAll === null ? '' : `<article class="muse-card muse-total">
+        <header><strong>Tous les comptes</strong><span class="admin-chip ${toneOf(weekAll)} muse-state"><strong>${100 - Math.round(weekAll)} % utilisés cette semaine</strong></span></header>
+        ${bar('Quota de la semaine', weekAll, `${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length}`)}
+        ${bar('Tokens en plus', bonusAll, 'Ne reviennent pas à la remise à zéro')}
+        ${estimateText ? `<p class="muse-estimate ${estimateText[0]}">${icon('gauge', 14)} ${escapeHtml(estimateText[1])}</p>` : ''}
+        <small>Jauges relues automatiquement chaque heure${data.read_all_at ? ` · dernière lecture ${formatAgo(data.read_all_at)}` : ''}</small>
       </article>`;
     $('muse-accounts').innerHTML = summary + accounts.map((item) => {
-      const pct = typeof item.restant_pct === 'number' ? Math.max(0, Math.min(100, item.restant_pct)) : null;
+      const week = clampPct(item.restant_semaine_pct);
+      const bonus = clampPct(item.bonus_restant_pct);
+      const pct = clampPct(item.restant_pct);
       const state = item.valide === false ? ['Session expirée', 'bad'] : item.limite_atteinte ? ['Quota épuisé', 'bad'] : pct !== null && pct < 15 ? ['Presque épuisé', 'busy'] : ['Disponible', 'ok'];
-      const tone = pct === null ? '' : pct < 15 ? 'bad' : pct < 40 ? 'busy' : 'ok';
-      const gauge = pct === null
-        ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>% restant pas encore lu dans Muse</small>'
-        : `<div class="muse-gauge ${tone}"><span style="width:${pct > 0 ? Math.max(pct, 1) : 0}%"></span></div><code class="ascii-gauge ${tone}" aria-hidden="true">[${'█'.repeat(Math.round(pct / 5))}${'░'.repeat(20 - Math.round(pct / 5))}]</code><small>${pct > 0 && pct < 1 ? '< 1' : pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % restant${item.plan ? ` · ${escapeHtml(item.plan)}` : ''}${item.restant_le ? ' · lu ' + formatAgo(item.restant_le) : ''}</small>${item.reset ? `<small>${escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'Remise à zéro le'))}</small>` : ''}${item.bonus_restant ? `<small>Tokens en plus : ${escapeHtml(item.bonus_restant.replace(/tokens? left/i, 'restants'))} · comptés dans la barre${typeof item.restant_semaine_pct === 'number' ? ` (semaine seule : ${Math.round(item.restant_semaine_pct)} %)` : ''}</small>` : ''}`;
+      const reset = item.reset_le ? `remise à zéro le ${day(item.reset_le)}` : (item.reset ? escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'remise à zéro le')) : '');
+      const forecast = (estimate.comptes || []).find((entry) => entry.nom === item.nom);
+      const forecastText = forecast && forecast.vitesse_h ? (forecast.suffit === false ? `<p class="muse-estimate ${forecast.bonus ? 'busy' : 'bad'}">Semaine vide vers ${when(forecast.vide_le)}, avant sa remise à zéro${forecast.bonus ? ' : les tokens en plus prendront le relais' : ''}</p>` : `<p class="muse-estimate ok">Tiendra jusqu’à sa remise à zéro</p>`) : '';
+      const gauge = week === null
+        ? '<div class="muse-gauge is-unknown"><span style="width:100%"></span></div><small>Jauge pas encore lue dans Muse</small>'
+        : `${bar('Semaine', week, [item.plan ? escapeHtml(item.plan) : '', reset, item.restant_le ? 'lu ' + formatAgo(item.restant_le) : ''].filter(Boolean).join(' · '))}${bar('Tokens en plus', bonus, item.bonus_restant ? escapeHtml(item.bonus_restant.replace(/tokens? left/i, 'restants')) : '')}${forecastText}`;
       return `<article class="muse-card">
         <header><strong>${escapeHtml(item.nom)}</strong>${item.epingle ? '<span class="muse-tag">épinglé</span>' : (item.actif ? '<span class="muse-tag">actif</span>' : '')}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}
@@ -1535,10 +1555,11 @@
   $('muse-refresh').addEventListener('click', async () => {
     const button = $('muse-refresh');
     button.disabled = true;
-    adminMessage('Lecture de la jauge dans Muse…', '');
+    adminMessage('Lecture de la jauge de chaque compte dans Muse (environ 20 s par compte)…', '');
     try {
       const result = await api('/api/admin/muse/refresh', { method: 'POST' });
-      adminMessage(result.read ? 'Jauge Muse mise à jour (compte actif).' : 'Jauge introuvable dans Muse.', result.read ? '' : 'is-error');
+      const names = result.accounts_read || [];
+      adminMessage(result.read ? `Jauge mise à jour : ${names.join(', ')}.` : 'Jauge introuvable dans Muse.', result.read ? '' : 'is-error');
       await refreshMuse();
     } catch (error) { adminMessage(error.message, 'is-error'); }
     finally { button.disabled = false; }

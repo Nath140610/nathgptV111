@@ -987,4 +987,11 @@ html.install-locked,html.install-locked body{overflow:hidden}
 
 /* Quota Muse : total de tous les comptes */
 .usage-tickets{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:13px;color:var(--text-2, inherit)}
+.muse-bar{display:grid;gap:4px;margin-top:8px}
+.muse-bar-head{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.muse-bar-head strong{font-weight:500}
+.muse-estimate{margin:10px 0 0;display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.4}
+.muse-estimate.bad{color:var(--bad)}
+.muse-estimate.ok{color:var(--ok)}
+.muse-estimate.busy{color:var(--warn)}
 .muse-total{grid-column:1/-1;border-style:solid}
