@@ -60,7 +60,7 @@
       <input id="search-input" class="search-input" type="search" placeholder="Rechercher une conversation" aria-label="Rechercher une conversation" hidden>
       <div class="sidebar-section-title">Conversations</div>
       <nav id="chat-list" class="chat-list" aria-label="Conversations"></nav>
-      <div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span> Propulsé par Muse</div><div class="profile-wrap" data-menu><button id="profile-button" class="profile-button" aria-expanded="false"><span id="avatar" class="avatar"></span><span class="profile-name"><span id="profile-name"></span><small>Compte NathGPT</small></span><span data-icon="more" data-size="18"></span></button><div id="profile-menu" class="popover profile-popover" hidden><button id="cricut-button" hidden><span data-icon="scissors" data-size="16"></span> Mode Cricut</button><button id="gallery-button"><span data-icon="image" data-size="16"></span> Mes créations</button><button id="usage-button"><span data-icon="gauge" data-size="16"></span> Utilisation</button><button id="admin-button" hidden><span data-icon="shield" data-size="16"></span> Administration</button><button id="logout-button"><span data-icon="logout" data-size="16"></span> Se déconnecter</button></div></div></div>
+      <div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span> Propulsé par Muse</div><div class="profile-wrap" data-menu><button id="profile-button" class="profile-button" aria-expanded="false"><span id="avatar" class="avatar"></span><span class="profile-name"><span id="profile-name"></span><small>Compte NathGPT</small></span><span data-icon="more" data-size="18"></span></button><div id="profile-menu" class="popover profile-popover" hidden><button id="cricut-button" hidden><span data-icon="scissors" data-size="16"></span> Mode Cricut</button><button id="tiktok-button" hidden><span data-icon="film" data-size="16"></span> Compte Tik</button><button id="gallery-button"><span data-icon="image" data-size="16"></span> Mes créations</button><button id="usage-button"><span data-icon="gauge" data-size="16"></span> Utilisation</button><button id="admin-button" hidden><span data-icon="shield" data-size="16"></span> Administration</button><button id="logout-button"><span data-icon="logout" data-size="16"></span> Se déconnecter</button></div></div></div>
     </aside>
     <main class="main-panel">
       <header class="topbar"><button id="open-sidebar" class="icon-button mobile-menu" aria-label="Ouvrir le menu"><span data-icon="menu" data-size="20"></span></button><div class="topbar-title"><span id="topbar-title-text">NathGPT</span> <span data-icon="chevron" data-size="15"></span></div><div class="topbar-right"><button id="topbar-new" class="icon-button topbar-new" aria-label="Nouvelle conversation"><span data-icon="plus" data-size="19"></span></button></div></header>
@@ -149,36 +149,6 @@
         <label class="maintenance-field"><span>Message affiché aux gens</span><input id="maintenance-message" type="text" maxlength="300" placeholder="NathGPT est en maintenance : réessaie un peu plus tard."></label>
         <small class="maintenance-note">Le staff peut toujours envoyer des messages pour tester.</small>
       </section>
-      <section id="tiktok-section" class="admin-muse tiktok" aria-labelledby="tiktok-title">
-        <div class="admin-muse-head"><h3 id="tiktok-title">TikTok</h3><small id="tiktok-credit">Publications automatiques</small></div>
-        <div id="tiktok-account" class="tiktok-account" data-state="deconnecte">
-          <div class="tiktok-status" aria-live="polite"><span class="tiktok-dot" aria-hidden="true"></span><span id="tiktok-status-text">Chargement…</span></div>
-          <p id="tiktok-message" class="tiktok-message" hidden></p>
-          <form id="tiktok-login" class="tiktok-form" hidden>
-            <input id="tiktok-user" type="text" autocomplete="username" maxlength="120" placeholder="E-mail ou nom d’utilisateur TikTok" required>
-            <input id="tiktok-pass" type="password" autocomplete="current-password" maxlength="200" placeholder="Mot de passe" required>
-            <button type="submit" class="tiktok-primary">Connecter le compte</button>
-          </form>
-          <form id="tiktok-code-form" class="tiktok-form tiktok-code" hidden>
-            <input id="tiktok-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code de confirmation" required>
-            <button type="submit" class="tiktok-primary">Valider le code</button>
-          </form>
-          <div class="tiktok-tools"><button id="tiktok-check" type="button" class="muse-reset" hidden>Vérifier</button><button id="tiktok-retry" type="button" class="muse-reset" hidden>Réessayer la connexion</button><button id="tiktok-logout" type="button" class="muse-reset" hidden>Déconnecter</button></div>
-          <small class="maintenance-note">Identifiant et mot de passe chiffrés (clé gardée sur la VM), rangés dans Supabase.</small>
-        </div>
-        <div id="autopost-list" class="autopost-list"></div>
-        <form id="autopost-form" class="autopost-form">
-          <h4 id="autopost-form-title">Nouvelle automatisation</h4>
-          <label class="maintenance-field"><span>Thème (Muse invente un sujet différent à chaque fois)</span><input id="autopost-theme" type="text" maxlength="200" placeholder="Une recette de cuisine" required></label>
-          <div class="autopost-row">
-            <label class="maintenance-field"><span>Heure</span><input id="autopost-time" type="time" value="08:00" required></label>
-            <label class="maintenance-field"><span>Durée</span><select id="autopost-seconds"><option value="10">10 s</option><option value="20">20 s</option><option value="30" selected>30 s</option><option value="40">40 s</option><option value="50">50 s</option><option value="60">60 s</option></select></label>
-          </div>
-          <div class="maintenance-field"><span>Jours</span><div id="autopost-days" class="autopost-days" role="group" aria-label="Jours"></div></div>
-          <label class="maintenance-field"><span>Hashtags à toujours mettre</span><input id="autopost-tags" type="text" maxlength="300" placeholder="#cuisine #recette"></label>
-          <div class="autopost-actions"><button type="submit" class="tiktok-primary" id="autopost-submit">Créer l’automatisation</button><button type="button" id="autopost-cancel" class="muse-reset" hidden>Annuler</button></div>
-        </form>
-      </section>
       <section class="admin-videos admin-stats" aria-labelledby="stats-title">
         <div class="admin-muse-head"><h3 id="stats-title">Statistiques</h3><div id="stats-range" class="admin-segment" role="radiogroup" aria-label="Période"><button type="button" data-days="7" class="is-active">7 jours</button><button type="button" data-days="30">30 jours</button></div></div>
         <div id="stats-body" class="stats-body"><p class="admin-empty">Chargement…</p></div>
@@ -202,7 +172,7 @@
         <label class="roles-field"><span>Compte</span><select id="role-account"></select></label>
         <div id="role-current" class="roles-current"></div>
         <div class="roles-row">
-          <div id="role-kind" class="admin-segment" role="radiogroup" aria-label="Rôle"><button type="button" data-role="cricut" class="is-active">Cricut</button><button type="button" data-role="is_admin">Admin</button></div>
+          <div id="role-kind" class="admin-segment" role="radiogroup" aria-label="Rôle"><button type="button" data-role="cricut" class="is-active">Cricut</button><button type="button" data-role="tiktok">Compte Tik</button><button type="button" data-role="is_admin">Admin</button></div>
           <div id="role-when" class="admin-segment" role="radiogroup" aria-label="Quand"><button type="button" data-when="now" class="is-active">Maintenant</button><button type="button" data-when="later">Programmer</button></div>
         </div>
         <label id="role-date-field" class="roles-field" hidden><span>Date et heure</span><input id="role-date" type="datetime-local"></label>
@@ -211,6 +181,44 @@
         <div id="role-grants" class="roles-grants"></div>
       </section>
       <details id="admin-logs-box" class="admin-logs"><summary>Logs de NathGPT</summary><pre id="admin-logs">Chargement…</pre></details>
+    </div>
+  </section>
+  <section id="tiktok-panel" class="admin-panel tiktok-panel" aria-labelledby="tiktok-title" hidden>
+    <div class="admin-sheet">
+      <header class="admin-head"><h2 id="tiktok-title">Compte Tik</h2><button id="tiktok-close" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
+      <p class="tiktok-intro">Connecte ton compte TikTok, choisis un thème et une heure : chaque jour Muse invente un sujet, tourne la vidéo et NathGPT la publie avec ses hashtags. Ces publications utilisent un crédit à part, pas tes crédits vidéo.</p>
+      <p id="tiktok-panel-message" class="admin-message" hidden></p>
+      <section id="tiktok-section" class="admin-muse tiktok">
+        <div class="admin-muse-head"><h3>Ton compte TikTok</h3><small id="tiktok-credit">Publications automatiques</small></div>
+        <div id="tiktok-account" class="tiktok-account" data-state="deconnecte">
+          <div class="tiktok-status" aria-live="polite"><span class="tiktok-dot" aria-hidden="true"></span><span id="tiktok-status-text">Chargement…</span></div>
+          <p id="tiktok-message" class="tiktok-message" hidden></p>
+          <form id="tiktok-login" class="tiktok-form" hidden>
+            <input id="tiktok-user" type="text" autocomplete="username" maxlength="120" placeholder="E-mail ou nom d’utilisateur TikTok" required>
+            <input id="tiktok-pass" type="password" autocomplete="current-password" maxlength="200" placeholder="Mot de passe" required>
+            <button type="submit" class="tiktok-primary">Connecter le compte</button>
+            <label class="tiktok-risk"><input id="tiktok-risk" type="checkbox" required><span>J’ai compris que <b>TikTok peut bloquer, limiter ou bannir mon compte</b> parce qu’un robot s’y connecte et publie à ma place, et je l’accepte. NathGPT n’en est pas responsable.</span></label>
+          </form>
+          <form id="tiktok-code-form" class="tiktok-form tiktok-code" hidden>
+            <input id="tiktok-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code de confirmation" required>
+            <button type="submit" class="tiktok-primary">Valider le code</button>
+          </form>
+          <div class="tiktok-tools"><button id="tiktok-check" type="button" class="muse-reset" hidden>Vérifier</button><button id="tiktok-retry" type="button" class="muse-reset" hidden>Réessayer la connexion</button><button id="tiktok-logout" type="button" class="muse-reset" hidden>Déconnecter</button></div>
+          <small class="maintenance-note">Identifiant et mot de passe chiffrés (clé gardée sur la VM), rangés dans Supabase. Ta session TikTok n’est jamais mélangée avec celle d’un autre compte.</small>
+        </div>
+        <div id="autopost-list" class="autopost-list"></div>
+        <form id="autopost-form" class="autopost-form">
+          <h4 id="autopost-form-title">Nouvelle automatisation</h4>
+          <label class="maintenance-field"><span>Thème (Muse invente un sujet différent à chaque fois)</span><input id="autopost-theme" type="text" maxlength="200" placeholder="Une recette de cuisine" required></label>
+          <div class="autopost-row">
+            <label class="maintenance-field"><span>Heure</span><input id="autopost-time" type="time" value="08:00" required></label>
+            <label class="maintenance-field"><span>Durée</span><select id="autopost-seconds"><option value="10">10 s</option><option value="20">20 s</option><option value="30" selected>30 s</option><option value="40">40 s</option><option value="50">50 s</option><option value="60">60 s</option></select></label>
+          </div>
+          <div class="maintenance-field"><span>Jours</span><div id="autopost-days" class="autopost-days" role="group" aria-label="Jours"></div></div>
+          <label class="maintenance-field"><span>Hashtags à toujours mettre</span><input id="autopost-tags" type="text" maxlength="300" placeholder="#cuisine #recette"></label>
+          <div class="autopost-actions"><button type="submit" class="tiktok-primary" id="autopost-submit">Créer l’automatisation</button><button type="button" id="autopost-cancel" class="muse-reset" hidden>Annuler</button></div>
+        </form>
+      </section>
     </div>
   </section>
   <section id="cricut-panel" class="admin-panel cricut-panel" aria-labelledby="cricut-title" hidden>

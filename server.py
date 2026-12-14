@@ -475,7 +475,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if not await store.create_account(key, pseudo, password_hash):
             raise HTTPException(409, detail="Ce pseudo est déjà utilisé.")
         sid = await store.create_session(key)
-        return session_response({"ok": True, "account": {"key": key, "pseudo": pseudo, "tokens_used": 0, "usage_estimated": False, "is_admin": False, "cricut": False}}, request, sid)
+        return session_response({"ok": True, "account": {"key": key, "pseudo": pseudo, "tokens_used": 0, "usage_estimated": False, "is_admin": False, "cricut": False, "tiktok": False}}, request, sid)
 
     @app.post("/api/auth/login")
     async def login(request: Request):
@@ -488,13 +488,15 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         await store.revoke(request.cookies.get(COOKIE_NAME))
         sid = await store.create_session(key)
         account = {"key": saved["key"], "pseudo": saved["pseudo"], "tokens_used": int(saved.get("tokens_used") or 0), "usage_estimated": bool(saved.get("usage_estimated")),
-                   "is_admin": await store.is_admin(key), "cricut": await store.is_cricut(key)}
+                   "is_admin": await store.is_admin(key), "cricut": await store.is_cricut(key),
+                   "tiktok": await store.is_tiktok(key)}
         return session_response({"ok": True, "account": account}, request, sid)
 
     @app.get("/api/auth/me")
     async def me(request: Request):
         account = await current_account(request)
-        return {"ok": True, "account": {**account, "is_admin": await store.is_admin(account["key"]), "cricut": await store.is_cricut(account["key"])}}
+        return {"ok": True, "account": {**account, "is_admin": await store.is_admin(account["key"]), "cricut": await store.is_cricut(account["key"]),
+                                        "tiktok": await store.is_tiktok(account["key"])}}
 
     @app.post("/api/session/logout")
     async def logout(request: Request):
@@ -616,7 +618,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         await admin_upstream("POST", "/admin/muse/pin", {"nom": name})
         return {"ok": True, "pinned": name}
 
-    # ----- TikTok du staff : connexion par la VM et publications automatiques -----
+    # ----- Compte Tik (staff + comptes avec le rôle tiktok) : connexion par la VM et publications auto -----
+    async def tiktok_account(request: Request) -> dict:
+        account = await current_account(request)
+        if not (await store.is_admin(account["key"]) or await store.is_tiktok(account["key"])):
+            raise HTTPException(403, detail="Accès réservé aux comptes Tik.")
+        return account
+
     AUTOPOST_ID = re.compile(r"[a-f0-9]{12}")
 
     async def tiktok_upstream(method: str, path: str, body: dict | None = None, *, owner: str | None = None,
@@ -642,75 +650,81 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     def tiktok_state(data: dict) -> dict:
         return {k: data.get(k) for k in ("statut", "message", "pseudo", "depuis")}
 
-    @app.get("/api/admin/tiktok")
-    async def admin_tiktok(request: Request):
-        account = await admin_account(request)
-        data = await tiktok_upstream("GET", "/admin/tiktok")
+    @app.get("/api/tiktok")
+    async def tiktok_status(request: Request):
+        account = await tiktok_account(request)
+        data = await tiktok_upstream("GET", "/admin/tiktok", owner=image_folder(account["key"]))
         saved = await store.load_secret(account["key"], "tiktok") is not None
         return {"ok": True, **tiktok_state(data), "saved": saved}
 
-    @app.post("/api/admin/tiktok/connect")
-    async def admin_tiktok_connect(request: Request):
+    @app.post("/api/tiktok/connect")
+    async def tiktok_connect(request: Request):
         """Identifiants chiffrés par la VM (clé gardée là-bas) puis rangés dans Supabase ; jamais en clair ici."""
         check_origin(request)
-        account = await admin_account(request)
+        account = await tiktok_account(request)
         payload = await read_json_body(request, 2048)
         user, pwd = payload.get("username"), payload.get("password")
+        if payload.get("accept_risks") is not True:
+            raise HTTPException(400, detail="Coche la case : tu acceptes que TikTok puisse bloquer ou bannir ton compte.")
         if not isinstance(user, str) or not isinstance(pwd, str) or not user.strip() or not pwd or len(user) > 120 or len(pwd) > 200:
             raise HTTPException(400, detail="Identifiant ou mot de passe invalide.")
         sealed = (await tiktok_upstream("POST", "/admin/tiktok/seal", {"username": user.strip(), "password": pwd})).get("sealed")
         if not isinstance(sealed, str):
             raise HTTPException(502, detail="La VM n'a pas chiffré les identifiants.")
         await store.save_secret(account["key"], "tiktok", sealed.encode())
-        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed}, timeout=150)
+        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed, "accept_risks": True},
+                                     owner=image_folder(account["key"]), timeout=150)
         return {"ok": True, **tiktok_state(data), "saved": True}
 
-    @app.post("/api/admin/tiktok/retry")
-    async def admin_tiktok_retry(request: Request):
+    @app.post("/api/tiktok/retry")
+    async def tiktok_retry(request: Request):
         check_origin(request)
-        account = await admin_account(request)
+        account = await tiktok_account(request)
+        if (await read_json_body(request, 256)).get("accept_risks") is not True:
+            raise HTTPException(400, detail="Coche la case : tu acceptes que TikTok puisse bloquer ou bannir ton compte.")
         sealed = await store.load_secret(account["key"], "tiktok")
         if not sealed:
             raise HTTPException(404, detail="Aucun identifiant TikTok enregistré.")
-        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed.decode()}, timeout=150)
+        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed.decode(), "accept_risks": True},
+                                     owner=image_folder(account["key"]), timeout=150)
         return {"ok": True, **tiktok_state(data), "saved": True}
 
-    @app.post("/api/admin/tiktok/code")
-    async def admin_tiktok_code(request: Request):
+    @app.post("/api/tiktok/code")
+    async def tiktok_code(request: Request):
         check_origin(request)
-        await admin_account(request)
+        account = await tiktok_account(request)
         code = str((await read_json_body(request, 256)).get("code") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9]{4,8}", code):
             raise HTTPException(400, detail="Code invalide.")
-        data = await tiktok_upstream("POST", "/admin/tiktok/code", {"code": code}, timeout=90)
+        data = await tiktok_upstream("POST", "/admin/tiktok/code", {"code": code}, owner=image_folder(account["key"]), timeout=90)
         return {"ok": True, **tiktok_state(data), "saved": True}
 
-    @app.post("/api/admin/tiktok/check")
-    async def admin_tiktok_check(request: Request):
+    @app.post("/api/tiktok/check")
+    async def tiktok_check(request: Request):
         check_origin(request)
-        account = await admin_account(request)
-        data = await tiktok_upstream("POST", "/admin/tiktok/check", {}, timeout=60)
+        account = await tiktok_account(request)
+        data = await tiktok_upstream("POST", "/admin/tiktok/check", {}, owner=image_folder(account["key"]), timeout=60)
         return {"ok": True, **tiktok_state(data), "saved": await store.load_secret(account["key"], "tiktok") is not None}
 
-    @app.post("/api/admin/tiktok/logout")
-    async def admin_tiktok_logout(request: Request):
+    @app.post("/api/tiktok/logout")
+    async def tiktok_logout(request: Request):
         check_origin(request)
-        account = await admin_account(request)
-        data = await tiktok_upstream("POST", "/admin/tiktok/logout", {}, timeout=60)
+        account = await tiktok_account(request)
+        data = await tiktok_upstream("POST", "/admin/tiktok/logout", {}, owner=image_folder(account["key"]), timeout=60)
         await store.delete_secret(account["key"], "tiktok")
         return {"ok": True, **tiktok_state(data), "saved": False}
 
-    @app.get("/api/admin/autopost")
-    async def admin_autopost(request: Request):
-        account = await admin_account(request)
+    @app.get("/api/tiktok/autopost")
+    async def autopost(request: Request):
+        account = await tiktok_account(request)
         data = await tiktok_upstream("GET", "/admin/autopost", owner=image_folder(account["key"]))
         return {"ok": True, "automations": data.get("automations") or [], "running": data.get("running"),
                 "usage": data.get("usage") or {}, "tiktok": tiktok_state(data.get("tiktok") or {})}
 
-    @app.post("/api/admin/autopost")
-    async def admin_autopost_save(request: Request):
+    @app.post("/api/tiktok/autopost")
+    async def autopost_save(request: Request):
         check_origin(request)
-        account = await admin_account(request)
+        account = await tiktok_account(request)
         payload = await read_json_body(request, 4096)
         body = {k: payload.get(k) for k in ("id", "nom", "theme", "seconds", "heure", "jours", "hashtags", "actif") if k in payload}
         if body.get("id") is not None and not (isinstance(body["id"], str) and AUTOPOST_ID.fullmatch(body["id"])):
@@ -718,19 +732,19 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         data = await tiktok_upstream("POST", "/admin/autopost", body, owner=image_folder(account["key"]))
         return {"ok": True, "automation": data.get("automation")}
 
-    @app.delete("/api/admin/autopost/{auto_id}")
-    async def admin_autopost_delete(auto_id: str, request: Request):
+    @app.delete("/api/tiktok/autopost/{auto_id}")
+    async def autopost_delete(auto_id: str, request: Request):
         check_origin(request)
-        account = await admin_account(request)
+        account = await tiktok_account(request)
         if not AUTOPOST_ID.fullmatch(auto_id):
             raise HTTPException(400, detail="Automatisation invalide.")
         await tiktok_upstream("DELETE", f"/admin/autopost/{auto_id}", owner=image_folder(account["key"]))
         return {"ok": True}
 
-    @app.post("/api/admin/autopost/{auto_id}/run")
-    async def admin_autopost_run(auto_id: str, request: Request):
+    @app.post("/api/tiktok/autopost/{auto_id}/run")
+    async def autopost_run(auto_id: str, request: Request):
         check_origin(request)
-        account = await admin_account(request)
+        account = await tiktok_account(request)
         if not AUTOPOST_ID.fullmatch(auto_id):
             raise HTTPException(400, detail="Automatisation invalide.")
         await tiktok_upstream("POST", f"/admin/autopost/{auto_id}/run", {}, owner=image_folder(account["key"]))
@@ -950,8 +964,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return {"ok": True}
 
     # ----- Rôles : un admin donne un accès tout de suite ou le programme (date et heure) -----
-    ROLE_LABELS = {"cricut": "l’accès Cricut", "is_admin": "l’accès Administration"}
-    ROLE_VIEWS = {"cricut": "cricut", "is_admin": "admin"}
+    ROLE_LABELS = {"cricut": "l’accès Cricut", "is_admin": "l’accès Administration", "tiktok": "le compte Tik"}
+    ROLE_VIEWS = {"cricut": "cricut", "is_admin": "admin", "tiktok": "tiktok"}
     last_grant_check = 0.0
 
     async def apply_due_grants() -> int:

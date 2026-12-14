@@ -28,7 +28,7 @@ SECRET_BUCKET = 'nathgpt-secrets'  # blobs chiffrés par la VM (identifiants Tik
 IMAGE_TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}
 IMAGE_TTL_SECONDS = 60 * 60 * 4  # images générées gardées 4 h, puis supprimées
 PURGE_BATCH = 1000
-ROLES = ('cricut', 'is_admin')  # rôles qu'un admin peut donner
+ROLES = ('cricut', 'is_admin', 'tiktok')  # rôles qu'un admin peut donner
 
 
 def image_folder(account_key: str) -> str:
@@ -92,7 +92,7 @@ class SQLiteStore:
             db.execute('CREATE TABLE IF NOT EXISTS nathgpt_accounts (key TEXT PRIMARY KEY, pseudo TEXT NOT NULL, password_hash TEXT NOT NULL, tokens_used INTEGER NOT NULL DEFAULT 0, usage_estimated INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS nathgpt_sessions (id_hash TEXT PRIMARY KEY, account_key TEXT NOT NULL REFERENCES nathgpt_accounts(key) ON DELETE CASCADE, expires_at REAL NOT NULL)')
             columns = {row[1] for row in db.execute('PRAGMA table_info(nathgpt_accounts)')}
-            for flag in ('is_admin', 'cricut'):
+            for flag in ('is_admin', 'cricut', 'tiktok'):
                 if flag not in columns:
                     db.execute(f'ALTER TABLE nathgpt_accounts ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 0')
             db.execute('CREATE TABLE IF NOT EXISTS nathgpt_role_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, account_key TEXT NOT NULL REFERENCES nathgpt_accounts(key) ON DELETE CASCADE, role TEXT NOT NULL, grant_at REAL NOT NULL, created_by TEXT, created_at REAL NOT NULL, applied_at REAL, seen_at REAL)')
@@ -135,6 +135,10 @@ class SQLiteStore:
         account = await self.get_account(key)
         return bool(account and account.get('cricut'))
 
+    async def is_tiktok(self, key: str) -> bool:
+        account = await self.get_account(key)
+        return bool(account and account.get('tiktok'))
+
     def _save_push(self, key, endpoint, p256dh, auth):
         with self.lock, self._connect() as db:
             db.execute('INSERT OR REPLACE INTO nathgpt_push_subscriptions VALUES (?, ?, ?, ?)', (endpoint, key, p256dh, auth))
@@ -159,8 +163,8 @@ class SQLiteStore:
     # ----- Rôles (donnés tout de suite ou programmés par un admin) -----
     def _list_accounts(self):
         with self.lock, self._connect() as db:
-            rows = db.execute('SELECT key, pseudo, is_admin, cricut FROM nathgpt_accounts ORDER BY pseudo COLLATE NOCASE').fetchall()
-        return [{'key': r['key'], 'pseudo': r['pseudo'], 'is_admin': bool(r['is_admin']), 'cricut': bool(r['cricut'])} for r in rows]
+            rows = db.execute('SELECT key, pseudo, is_admin, cricut, tiktok FROM nathgpt_accounts ORDER BY pseudo COLLATE NOCASE').fetchall()
+        return [{'key': r['key'], 'pseudo': r['pseudo'], 'is_admin': bool(r['is_admin']), 'cricut': bool(r['cricut']), 'tiktok': bool(r['tiktok'])} for r in rows]
 
     async def list_accounts(self) -> list[dict]:
         return await self._run(self._list_accounts)
@@ -406,6 +410,13 @@ class SupabaseStore:
             return False
         return bool(rows and rows[0].get('cricut') is True)
 
+    async def is_tiktok(self, key) -> bool:
+        try:  # colonne tiktok absente tant que schema.sql n'est pas relancé
+            rows = (await self._request('GET', '/nathgpt_accounts', params={'key': f'eq.{key}', 'select': 'tiktok'})).json()
+        except StoreError:
+            return False
+        return bool(rows and rows[0].get('tiktok') is True)
+
     async def save_push_subscription(self, key, endpoint, p256dh, auth) -> None:
         await self._request('POST', '/nathgpt_push_subscriptions', json={'endpoint': endpoint, 'account_key': key, 'p256dh': p256dh, 'auth': auth},
                             headers={'Prefer': 'resolution=merge-duplicates,return=minimal'})
@@ -430,10 +441,14 @@ class SupabaseStore:
 
     async def list_accounts(self) -> list[dict]:
         try:
-            rows = (await self._request('GET', '/nathgpt_accounts', params={'select': 'key,pseudo,is_admin,cricut', 'order': 'pseudo.asc', 'limit': '1000'})).json()
-        except StoreError:  # colonnes de rôles absentes (schema.sql pas relancé)
-            rows = (await self._request('GET', '/nathgpt_accounts', params={'select': 'key,pseudo', 'order': 'pseudo.asc', 'limit': '1000'})).json()
-        return [{'key': r['key'], 'pseudo': r['pseudo'], 'is_admin': r.get('is_admin') is True, 'cricut': r.get('cricut') is True} for r in rows]
+            rows = (await self._request('GET', '/nathgpt_accounts', params={'select': 'key,pseudo,is_admin,cricut,tiktok', 'order': 'pseudo.asc', 'limit': '1000'})).json()
+        except StoreError:  # colonne tiktok absente (schema.sql pas relancé)
+            try:
+                rows = (await self._request('GET', '/nathgpt_accounts', params={'select': 'key,pseudo,is_admin,cricut', 'order': 'pseudo.asc', 'limit': '1000'})).json()
+            except StoreError:  # colonnes de rôles absentes
+                rows = (await self._request('GET', '/nathgpt_accounts', params={'select': 'key,pseudo', 'order': 'pseudo.asc', 'limit': '1000'})).json()
+        return [{'key': r['key'], 'pseudo': r['pseudo'], 'is_admin': r.get('is_admin') is True, 'cricut': r.get('cricut') is True,
+                 'tiktok': r.get('tiktok') is True} for r in rows]
 
     async def set_role(self, key, role, value) -> bool:
         assert role in ROLES

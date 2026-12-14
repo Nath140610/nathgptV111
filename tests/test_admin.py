@@ -412,7 +412,7 @@ def test_tiktok_staff_identifiants_chiffres_et_automatisations(tmp_path):
         if path == '/admin/tiktok/seal':
             return httpx.Response(200, json={'ok': True, 'sealed': 'gAAAA' + 'x' * 40})
         if path == '/admin/tiktok/login':
-            assert body == {'sealed': 'gAAAA' + 'x' * 40}
+            assert body == {'sealed': 'gAAAA' + 'x' * 40, 'accept_risks': True} and len(request.url.params['owner']) == 24
             return httpx.Response(200, json={'ok': True, 'statut': 'code', 'message': 'Code envoyé'})
         if path == '/admin/tiktok/code':
             return httpx.Response(200, json={'ok': True, 'statut': 'connecte', 'pseudo': 'chef'})
@@ -437,26 +437,34 @@ def test_tiktok_staff_identifiants_chiffres_et_automatisations(tmp_path):
             await staff.post('/api/auth/signup', json={'pseudo': 'chef', 'password': 'motdepasse1'})
             await user.post('/api/auth/signup', json={'pseudo': 'nina', 'password': 'motdepasse1'})
             await app.state.store.set_role('chef', 'is_admin', True)
-            creds = {'username': 'moi@x.fr', 'password': 'MotDePasseTikTok'}
-            assert (await user.post('/api/admin/tiktok/connect', json=creds, headers=origin)).status_code == 403
-            assert (await user.get('/api/admin/autopost')).status_code == 403
-            r = await staff.post('/api/admin/tiktok/connect', json=creds, headers=origin)
+            creds = {'username': 'moi@x.fr', 'password': 'MotDePasseTikTok', 'accept_risks': True}
+            assert (await user.post('/api/tiktok/connect', json=creds, headers=origin)).status_code == 403
+            assert (await user.get('/api/tiktok/autopost')).status_code == 403
+            refus = await staff.post('/api/tiktok/connect', json={**creds, 'accept_risks': False}, headers=origin)
+            assert refus.status_code == 400 and 'bannir' in refus.text
+            r = await staff.post('/api/tiktok/connect', json=creds, headers=origin)
             assert r.json()['statut'] == 'code' and r.json()['saved'] is True
             stored = await app.state.store.load_secret('chef', 'tiktok')
             assert stored == ('gAAAA' + 'x' * 40).encode() and b'MotDePasse' not in stored
             assert all(b'MotDePasseTikTok' not in f.read_bytes() for f in tmp_path.rglob('*') if f.is_file())
-            assert (await staff.post('/api/admin/tiktok/code', json={'code': '12 34'}, headers=origin)).status_code == 400
-            assert (await staff.post('/api/admin/tiktok/code', json={'code': '123456'}, headers=origin)).json()['pseudo'] == 'chef'
-            assert (await staff.get('/api/admin/tiktok')).json()['saved'] is True
-            saved = await staff.post('/api/admin/autopost', json={'theme': 'cuisine', 'seconds': 30, 'heure': '08:00', 'jours': [0], 'owner': 'pirate'}, headers=origin)
+            assert (await staff.post('/api/tiktok/code', json={'code': '12 34'}, headers=origin)).status_code == 400
+            assert (await staff.post('/api/tiktok/code', json={'code': '123456'}, headers=origin)).json()['pseudo'] == 'chef'
+            assert (await staff.get('/api/tiktok')).json()['saved'] is True
+            saved = await staff.post('/api/tiktok/autopost', json={'theme': 'cuisine', 'seconds': 30, 'heure': '08:00', 'jours': [0], 'owner': 'pirate'}, headers=origin)
             assert saved.json()['automation']['id'] == 'a' * 12
             post = [s for s in seen if s[0] == 'POST' and s[1] == '/admin/autopost'][0]
             assert 'owner' not in post[2] and len(post[3]['owner']) == 24
-            busy = await staff.post('/api/admin/autopost/' + 'a' * 12 + '/run', headers=origin)
+            busy = await staff.post('/api/tiktok/autopost/' + 'a' * 12 + '/run', headers=origin)
             assert busy.status_code == 429 and 'occupe' in busy.text
-            gone = await staff.delete('/api/admin/autopost/' + 'b' * 12, headers=origin)
+            gone = await staff.delete('/api/tiktok/autopost/' + 'b' * 12, headers=origin)
             assert gone.status_code == 404 and 'introuvable' in gone.text
-            out = await staff.post('/api/admin/tiktok/logout', headers=origin)
+            out = await staff.post('/api/tiktok/logout', headers=origin)
             assert out.json()['statut'] == 'deconnecte' and out.json()['saved'] is False
             assert await app.state.store.load_secret('chef', 'tiktok') is None
+            # Compte Tik donné par un admin : nina y a accès, avec SA session (owner différent)
+            assert (await staff.post('/api/admin/grants', json={'account_key': 'nina', 'role': 'tiktok', 'grant_at': None}, headers=origin)).status_code == 200
+            assert (await user.get('/api/auth/me')).json()['account']['tiktok'] is True
+            assert (await user.get('/api/tiktok')).status_code == 200
+            owners = {s[3].get('owner') for s in seen if s[1] == '/admin/tiktok'}
+            assert len(owners) == 2
     asyncio.run(run())

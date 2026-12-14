@@ -18,18 +18,23 @@ create table if not exists public.nathgpt_accounts (
 alter table public.nathgpt_accounts add column if not exists is_admin boolean not null default false;
 -- Mode Cricut : cocher cricut donne accès au panneau Cricutastrophe (planche de stickers -> un PNG par sticker).
 alter table public.nathgpt_accounts add column if not exists cricut boolean not null default false;
+-- Compte Tik : cocher tiktok donne accès aux publications TikTok automatiques.
+alter table public.nathgpt_accounts add column if not exists tiktok boolean not null default false;
 
 -- Rôles donnés par un admin : tout de suite ou programmés à une date et une heure.
 create table if not exists public.nathgpt_role_grants (
   id          bigint generated always as identity primary key,
   account_key text not null references public.nathgpt_accounts(key) on delete cascade,
-  role        text not null check (role in ('cricut', 'is_admin')),
+  role        text not null check (role in ('cricut', 'is_admin', 'tiktok')),
   grant_at    timestamptz not null,
   created_by  text,
   created_at  timestamptz not null default now(),
   applied_at  timestamptz,
   seen_at     timestamptz
 );
+-- Bases créées avant le compte Tik : on élargit la liste des rôles.
+alter table public.nathgpt_role_grants drop constraint if exists nathgpt_role_grants_role_check;
+alter table public.nathgpt_role_grants add constraint nathgpt_role_grants_role_check check (role in ('cricut', 'is_admin', 'tiktok'));
 create index if not exists nathgpt_role_grants_due_idx on public.nathgpt_role_grants (applied_at, grant_at);
 create index if not exists nathgpt_role_grants_account_idx on public.nathgpt_role_grants (account_key);
 alter table public.nathgpt_role_grants enable row level security;

@@ -714,6 +714,10 @@ body{background:var(--bg)}
 .maintenance-note{display:block;margin-top:6px;color:var(--faint)}
 /* TikTok : compte du staff et publications automatiques */
 .tiktok{--ease:cubic-bezier(.2,.8,.2,1)}
+.tiktok-intro{margin:0 0 4px;color:var(--muted);font-size:13.5px;line-height:1.5}
+.tiktok-risk{grid-column:1/-1;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid #f2c46d40;border-radius:10px;background:#f2c46d0f;color:#f6dca6;font-size:12.5px;line-height:1.45;cursor:pointer}
+.tiktok-risk input{margin-top:2px;width:16px;height:16px;accent-color:var(--warn);flex:none}
+.tiktok-risk b{font-weight:600;color:#ffe6b3}
 .tiktok-account{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);transition:border-color .25s var(--ease)}
 .tiktok-account[data-state="connecte"]{border-color:#7ee2a833}
 .tiktok-account[data-state="erreur"]{border-color:#ff8a8433}

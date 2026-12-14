@@ -299,11 +299,12 @@
     $('welcome-name').textContent = account.pseudo;
     $('admin-button').hidden = !account.isAdmin;
     $('cricut-button').hidden = !account.cricut;
+    $('tiktok-button').hidden = !(account.tiktok || account.isAdmin);
     renderUsageCost();
     renderAll();
   }
   function startSession(data) {
-    account = { key: data.key, pseudo: data.pseudo, tokensUsed: Number(data.tokens_used) || 0, usageEstimated: Boolean(data.usage_estimated), isAdmin: data.is_admin === true, cricut: data.cricut === true };
+    account = { key: data.key, pseudo: data.pseudo, tokensUsed: Number(data.tokens_used) || 0, usageEstimated: Boolean(data.usage_estimated), isAdmin: data.is_admin === true, cricut: data.cricut === true, tiktok: data.tiktok === true };
     chats = restoreChats(account.key);
     activeId = null;
     dirtyChats.clear();
@@ -316,10 +317,10 @@
     // Ouverture depuis une notification push (« Tes stickers sont prêts »).
     const params = new URLSearchParams(location.search);
     const view = params.get('view');
-    if (view === 'cricut' || view === 'admin') {
+    if (view === 'cricut' || view === 'admin' || view === 'tiktok') {
       history.replaceState(null, '', location.pathname);
       // Accès tout juste reçu : on relit les droits avant d'ouvrir le panneau.
-      refreshAccountFlags().then(() => (view === 'cricut' ? openCricut() : openAdmin()));
+      refreshAccountFlags().then(() => (view === 'cricut' ? openCricut() : view === 'tiktok' ? openTikTok() : openAdmin()));
     }
   }
 
@@ -376,7 +377,7 @@
   navigator.serviceWorker?.addEventListener('message', (event) => {
     if (event.data?.type === 'open-view') {
       const view = event.data.view;
-      refreshAccountFlags().then(() => { checkNotices(); if (view === 'cricut') openCricut(); else if (view === 'admin') openAdmin(); });
+      refreshAccountFlags().then(() => { checkNotices(); if (view === 'cricut') openCricut(); else if (view === 'tiktok') openTikTok(); else if (view === 'admin') openAdmin(); });
       return;
     }
     const chatId = event.data?.type === 'open-chat' ? event.data.chatId : '';
@@ -1692,10 +1693,24 @@
       </article>`;
     }).join('') : '<p class="admin-empty">Aucune automatisation : crée la première ci-dessous.</p>';
   }
+  function tiktokMessage(text, tone = '') {
+    $('tiktok-panel-message').textContent = text;
+    $('tiktok-panel-message').className = `admin-message ${tone}`;
+    $('tiktok-panel-message').hidden = !text;
+  }
+  function openTikTok() {
+    if (!(account?.tiktok || account?.isAdmin)) return;
+    closeMenu(); closeSidebar();
+    tiktokMessage('');
+    $('tiktok-panel').hidden = false;
+    refreshTikTok();
+  }
+  $('tiktok-button').addEventListener('click', openTikTok);
+  $('tiktok-close').addEventListener('click', () => { $('tiktok-panel').hidden = true; });
   async function refreshTikTok() {
-    if (!account?.isAdmin || $('admin-panel').hidden) return;
+    if (!(account?.tiktok || account?.isAdmin) || $('tiktok-panel').hidden) return;
     try {
-      const [state, list] = await Promise.all([tiktokBusy ? null : api('/api/admin/tiktok'), api('/api/admin/autopost')]);
+      const [state, list] = await Promise.all([tiktokBusy ? null : api('/api/tiktok'), api('/api/tiktok/autopost')]);
       if (state) tiktok = state;
       autopost = list;
     } catch (error) { if (!tiktokBusy) { tiktok = { ...tiktok, message: error.message }; } }
@@ -1713,19 +1728,24 @@
     event.preventDefault();
     const username = $('tiktok-user').value.trim(), password = $('tiktok-pass').value;
     if (!username || !password) return;
-    await tiktokAction('/api/admin/tiktok/connect', { username, password });
+    if (!$('tiktok-risk').checked) { tiktokMessage('Coche la case : tu acceptes que TikTok puisse bloquer ou bannir ton compte.', 'bad'); return; }
+    tiktokMessage('');
+    await tiktokAction('/api/tiktok/connect', { username, password, accept_risks: true });
     $('tiktok-pass').value = '';
   });
   $('tiktok-code-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const code = $('tiktok-code').value.replace(/\s/g, '');
     if (!code) return;
-    await tiktokAction('/api/admin/tiktok/code', { code });
+    await tiktokAction('/api/tiktok/code', { code });
     $('tiktok-code').value = '';
   });
-  $('tiktok-check').addEventListener('click', () => tiktokAction('/api/admin/tiktok/check'));
-  $('tiktok-retry').addEventListener('click', () => tiktokAction('/api/admin/tiktok/retry'));
-  $('tiktok-logout').addEventListener('click', () => tiktokAction('/api/admin/tiktok/logout'));
+  $('tiktok-check').addEventListener('click', () => tiktokAction('/api/tiktok/check'));
+  $('tiktok-retry').addEventListener('click', () => {
+    if (!$('tiktok-risk').checked) { tiktokMessage('Coche la case : tu acceptes que TikTok puisse bloquer ou bannir ton compte.', 'bad'); return; }
+    tiktokAction('/api/tiktok/retry', { accept_risks: true });
+  });
+  $('tiktok-logout').addEventListener('click', () => tiktokAction('/api/tiktok/logout'));
   $('autopost-days').addEventListener('click', (event) => {
     const button = event.target.closest('[data-day]');
     if (!button) return;
@@ -1752,11 +1772,11 @@
       jours: [...selectedDays].sort(), hashtags: $('autopost-tags').value, actif: item ? item.actif : true, ...(id ? { id } : {}) };
     $('autopost-submit').disabled = true;
     try {
-      await api('/api/admin/autopost', { method: 'POST', body: JSON.stringify(body) });
-      adminMessage(id ? 'Automatisation modifiée.' : `Automatisation créée : ${daysText(body.jours).toLowerCase()} à ${body.heure}.`, '');
+      await api('/api/tiktok/autopost', { method: 'POST', body: JSON.stringify(body) });
+      tiktokMessage(id ? 'Automatisation modifiée.' : `Automatisation créée : ${daysText(body.jours).toLowerCase()} à ${body.heure}.`, 'ok');
       resetAutopostForm();
       await refreshTikTok();
-    } catch (error) { adminMessage(error.message, 'is-error'); }
+    } catch (error) { tiktokMessage(error.message, 'bad'); }
     finally { $('autopost-submit').disabled = false; }
   });
   $('autopost-list').addEventListener('click', async (event) => {
@@ -1789,13 +1809,13 @@
     button.disabled = true;
     try {
       if (button.hasAttribute('data-autopost-run')) {
-        await api(`/api/admin/autopost/${item.id}/run`, { method: 'POST' });
-        adminMessage('C’est parti : Muse invente le sujet, tourne la vidéo, puis NathGPT la publie (quelques minutes).', '');
+        await api(`/api/tiktok/autopost/${item.id}/run`, { method: 'POST' });
+        tiktokMessage('C’est parti : Muse invente le sujet, tourne la vidéo, puis NathGPT la publie (quelques minutes).', 'ok');
       } else {
-        await api(`/api/admin/autopost/${item.id}`, { method: 'DELETE' });
+        await api(`/api/tiktok/autopost/${item.id}`, { method: 'DELETE' });
       }
       await refreshTikTok();
-    } catch (error) { adminMessage(error.message, 'is-error'); button.disabled = false; }
+    } catch (error) { tiktokMessage(error.message, 'bad'); button.disabled = false; }
   });
   $('autopost-list').addEventListener('change', async (event) => {
     const toggle = event.target.closest('[data-autopost-toggle]');
@@ -1803,16 +1823,15 @@
     const item = card && autopost.automations.find((entry) => entry.id === card.dataset.autopost);
     if (!toggle || !item) return;
     try {
-      await api('/api/admin/autopost', { method: 'POST', body: JSON.stringify({ ...item, actif: toggle.checked, hashtags: item.hashtags }) });
+      await api('/api/tiktok/autopost', { method: 'POST', body: JSON.stringify({ ...item, actif: toggle.checked, hashtags: item.hashtags }) });
       await refreshTikTok();
-    } catch (error) { adminMessage(error.message, 'is-error'); toggle.checked = !toggle.checked; }
+    } catch (error) { tiktokMessage(error.message, 'bad'); toggle.checked = !toggle.checked; }
   });
   renderDays();
-  setInterval(() => { if (!$('admin-panel').hidden) refreshTikTok(); }, 8000);
+  setInterval(() => { if (!$('tiktok-panel').hidden) refreshTikTok(); }, 8000);
 
   function openAdmin() {
     if (!account?.isAdmin) return;
-    refreshTikTok();
     closeMenu(); closeSidebar();
     adminMessage('');
     $('admin-panel').hidden = false;
@@ -2542,7 +2561,7 @@
   let roleAccounts = [];
   let roleKind = 'cricut';
   let roleWhen = 'now';
-  const ROLE_NAMES = { cricut: 'Cricut', is_admin: 'Admin' };
+  const ROLE_NAMES = { cricut: 'Cricut', tiktok: 'Compte Tik', is_admin: 'Admin' };
   function roleMessage(text, tone = '') {
     $('role-message').textContent = text;
     $('role-message').className = `admin-message ${tone}`;
@@ -2643,6 +2662,7 @@
       account.cricut = fresh.cricut === true;
       $('admin-button').hidden = !account.isAdmin;
       $('cricut-button').hidden = !account.cricut;
+    $('tiktok-button').hidden = !(account.tiktok || account.isAdmin);
     } catch { /* hors ligne */ }
   }
   async function checkNotices() {
