@@ -588,7 +588,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         estimate = data.get("estimation") if isinstance(data.get("estimation"), dict) else None
         return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
                 "pause_hours": data.get("pause_limite_heures"), "accounts": accounts, "estimate": estimate,
-                "read_all_at": data.get("lu_tous_le")}
+                "read_all_at": data.get("lu_tous_le"), "next": data.get("prochain"), "active": data.get("actif")}
 
     @app.post("/api/admin/muse/refresh")
     async def admin_muse_refresh(request: Request):

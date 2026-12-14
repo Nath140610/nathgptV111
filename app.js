@@ -1402,7 +1402,7 @@
     const pinned = data.pinned || null;
     $('muse-pin').innerHTML = [['', 'Auto'], ...accounts.filter((item) => (item.valide !== false && !item.pause) || item.nom === pinned).map((item) => [item.nom, item.nom])]
       .map(([name, label]) => `<button type="button" data-muse-pin="${escapeHtml(name)}" class="${(pinned || '') === name ? 'is-active' : ''}">${escapeHtml(label)}</button>`).join('');
-    $('muse-meta').textContent = `Modèle ${data.model || 'NGT2'} · alternance ${data.rotation === 'requete' ? 'à chaque message' : data.rotation === 'aucune' ? 'désactivée' : 'par conversation'}`;
+    $('muse-meta').textContent = `Modèle ${data.model || 'NGT2'} · ${data.rotation === 'intelligent' ? 'choix intelligent du compte' : data.rotation === 'requete' ? 'alternance à chaque message' : data.rotation === 'aucune' ? 'alternance désactivée' : 'alternance par conversation'}`;
     if (!accounts.length) {
       $('muse-accounts').innerHTML = '<p class="admin-empty">Aucun compte Muse. Ajoute-en un avec <strong>08_CONNEXION_MUSE.bat</strong> sur ton PC.</p>';
       return;
@@ -1411,7 +1411,7 @@
     const pctLabel = (value) => (value > 0 && value < 1 ? '< 1' : String(Math.round(value)));
     const toneOf = (value) => (value < 15 ? 'bad' : value < 40 ? 'busy' : 'ok');
     // Une barre : la semaine (remise à zéro chaque semaine) ou les tokens en plus (ne reviennent pas).
-    const bar = (label, value, note) => value === null ? '' : `<div class="muse-bar"><div class="muse-bar-head"><span>${label}</span><strong>${pctLabel(value)} % restant</strong></div><div class="muse-gauge ${toneOf(value)}"><span style="width:${value > 0 ? Math.max(value, 1) : 0}%"></span></div><code class="ascii-gauge ${toneOf(value)}" aria-hidden="true">[${'█'.repeat(Math.round(value / 5))}${'░'.repeat(20 - Math.round(value / 5))}]</code>${note ? `<small>${note}</small>` : ''}</div>`;
+    const bar = (label, value, note) => value === null ? '' : `<div class="muse-bar"><div class="muse-bar-head"><span>${label}</span><strong>${pctLabel(value)} % restant</strong></div><div class="muse-gauge ${toneOf(value)}"><span style="width:${value > 0 ? Math.max(value, 1) : 0}%"></span></div>${note ? `<small>${note}</small>` : ''}</div>`;
     const when = (seconds) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }).format(new Date(seconds * 1000));
     const day = (seconds) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' }).format(new Date(seconds * 1000));
     // Estimation : au rythme des dernières heures, les comptes tiendront-ils jusqu'à leur remise à zéro ?
@@ -1433,7 +1433,7 @@
         ${bar('Quota de la semaine', weekAll, `${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length}`)}
         ${bar('Tokens en plus', bonusAll, 'Ne reviennent pas à la remise à zéro')}
         ${estimateText ? `<p class="muse-estimate ${estimateText[0]}">${icon('gauge', 14)} ${escapeHtml(estimateText[1])}</p>` : ''}
-        <small>Lu seulement avec le bouton « Actualiser », pas trop souvent (changer de compte sans arrêt rend Meta méfiant)${data.read_all_at ? ` · dernière lecture ${formatAgo(data.read_all_at)}` : ''}</small>
+        <small>${data.next ? `Prochaine conversation sur <b>${escapeHtml(data.next)}</b>${data.next === data.active ? ' (déjà ouvert, pas de changement)' : ''} · ` : ''}lu seulement avec le bouton « Actualiser »${data.read_all_at ? ` · dernière lecture ${formatAgo(data.read_all_at)}` : ''}</small>
       </article>`;
     $('muse-accounts').innerHTML = summary + accounts.map((item) => {
       const week = clampPct(item.restant_semaine_pct);
@@ -1864,8 +1864,49 @@
   renderDays();
   setInterval(() => { if (!$('tiktok-panel').hidden) refreshTikTok(); }, 8000);
 
+  // Navigation de l'Admin : saut doux vers une section, la section visible est surlignée.
+  function moveAdminPill(button) {
+    const pill = $('admin-nav').querySelector('.admin-nav-pill');
+    if (!button || !pill) return;
+    pill.style.transform = `translateX(${button.offsetLeft}px)`;
+    pill.style.width = `${button.offsetWidth}px`;
+    $('admin-nav').querySelectorAll('[data-jump]').forEach((item) => item.classList.toggle('is-active', item === button));
+    const nav = $('admin-nav');
+    if (button.offsetLeft < nav.scrollLeft || button.offsetLeft + button.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: button.offsetLeft - 16, behavior: 'smooth' });
+  }
+  let adminJumping = 0;
+  $('admin-nav').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-jump]');
+    const target = button && $(button.dataset.jump);
+    if (!target) return;
+    if (target.tagName === 'DETAILS') target.open = true;
+    moveAdminPill(button);
+    adminJumping = 1;   // la section cliquée reste surlignée jusqu'au prochain défilement à la main
+    const top = target.getBoundingClientRect().top - $('admin-panel').getBoundingClientRect().top + $('admin-panel').scrollTop - 72;
+    $('admin-panel').scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  $('admin-panel').addEventListener('scroll', () => {
+    if (adminJumping) return;
+    const panel = $('admin-panel');
+    const panelTop = panel.getBoundingClientRect().top;
+    const atBottom = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 4;
+    const shown = $($('admin-nav').querySelector('.is-active')?.dataset.jump || '');
+    // En bas de page, plusieurs sections tiennent à l'écran : on garde celle choisie si elle est visible.
+    if (atBottom && shown && shown.getBoundingClientRect().top - panelTop < panel.clientHeight - 60) return;
+    let current = null;
+    for (const button of $('admin-nav').querySelectorAll('[data-jump]')) {
+      const target = $(button.dataset.jump);
+      const top = target ? target.getBoundingClientRect().top - panelTop : Infinity;
+      if (top < 140 || (atBottom && top < panel.clientHeight - 60)) current = button;
+    }
+    if (current && !current.classList.contains('is-active')) moveAdminPill(current);
+  }, { passive: true });
+  for (const type of ['wheel', 'touchstart', 'keydown']) $('admin-panel').addEventListener(type, (event) => {
+    if (!event.target.closest?.('#admin-nav')) adminJumping = 0;
+  }, { passive: true });
   function openAdmin() {
     if (!account?.isAdmin) return;
+    requestAnimationFrame(() => moveAdminPill($('admin-nav').querySelector('.is-active')));
     closeMenu(); closeSidebar();
     adminMessage('');
     $('admin-panel').hidden = false;

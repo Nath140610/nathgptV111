@@ -124,7 +124,8 @@
   </dialog>
   <section id="admin-panel" class="admin-panel" aria-labelledby="admin-title" hidden>
     <div class="admin-sheet">
-      <header class="admin-head"><h2 id="admin-title">Administration</h2><button id="admin-close" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
+      <header class="admin-head"><div><p class="admin-kicker">NathGPT · espace staff</p><h2 id="admin-title">Administration</h2></div><button id="admin-close" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
+      <nav id="admin-nav" class="admin-nav" aria-label="Sections de l’administration"><span class="admin-nav-pill" aria-hidden="true"></span><button type="button" data-jump="admin-status" class="is-active">VM</button><button type="button" data-jump="admin-sec-maintenance">Maintenance</button><button type="button" data-jump="admin-sec-stats">Statistiques</button><button type="button" data-jump="admin-sec-muse">Muse</button><button type="button" data-jump="admin-sec-limits">Limites</button><button type="button" data-jump="admin-sec-roles">Rôles</button><button type="button" data-jump="admin-logs-box">Logs</button></nav>
       <div id="admin-status" class="admin-status" aria-live="polite"></div>
       <div class="admin-control-bar">
         <label class="admin-switch"><input id="admin-control" type="checkbox"><span></span> Contrôler la VM</label>
@@ -144,21 +145,21 @@
       </div>
       <div class="admin-actions"><button id="admin-refresh" type="button"><span data-icon="refresh" data-size="16"></span> Actualiser</button><button id="admin-release" type="button" hidden><span data-icon="stop-circle" data-size="16"></span> Libérer</button><button id="admin-restart" type="button" class="is-danger"><span data-icon="power" data-size="16"></span> <span id="admin-restart-label">Relancer NathGPT</span></button></div>
       <p id="admin-message" class="admin-message" hidden></p>
-      <section class="admin-muse admin-maintenance" aria-labelledby="maintenance-title">
+      <section id="admin-sec-maintenance" class="admin-muse admin-maintenance" aria-labelledby="maintenance-title">
         <div class="admin-muse-head"><h3 id="maintenance-title">Maintenance</h3><small id="maintenance-state">Envois ouverts</small><button id="maintenance-toggle" type="button" class="muse-reset">Activer</button></div>
         <label class="maintenance-field"><span>Message affiché aux gens</span><input id="maintenance-message" type="text" maxlength="300" placeholder="NathGPT est en maintenance : réessaie un peu plus tard."></label>
         <small class="maintenance-note">Le staff peut toujours envoyer des messages pour tester.</small>
       </section>
-      <section class="admin-videos admin-stats" aria-labelledby="stats-title">
+      <section id="admin-sec-stats" class="admin-videos admin-stats" aria-labelledby="stats-title">
         <div class="admin-muse-head"><h3 id="stats-title">Statistiques</h3><div id="stats-range" class="admin-segment" role="radiogroup" aria-label="Période"><button type="button" data-days="7" class="is-active">7 jours</button><button type="button" data-days="30">30 jours</button></div></div>
         <div id="stats-body" class="stats-body"><p class="admin-empty">Chargement…</p></div>
       </section>
-      <section class="admin-muse" aria-labelledby="muse-title">
+      <section id="admin-sec-muse" class="admin-muse" aria-labelledby="muse-title">
         <div class="admin-muse-head"><h3 id="muse-title">Quota Muse</h3><small id="muse-meta"></small><button id="muse-refresh" type="button" class="muse-reset"><span data-icon="refresh" data-size="14"></span> Actualiser tous les comptes</button></div>
         <div class="muse-pin"><span>Compte utilisé</span><div id="muse-pin" class="admin-segment" role="radiogroup" aria-label="Compte Muse utilisé"></div></div>
         <div id="muse-accounts" class="muse-accounts"><p class="admin-empty">Chargement…</p></div>
       </section>
-      <section class="admin-videos admin-limits" aria-labelledby="limits-title">
+      <section id="admin-sec-limits" class="admin-videos admin-limits" aria-labelledby="limits-title">
         <h3 id="limits-title">Limites par personne</h3>
         <label class="roles-field"><span>Compte</span><select id="limit-account"></select></label>
         <p id="limit-hint" class="video-current"></p>
@@ -167,7 +168,7 @@
         <p id="limit-message" class="admin-message" hidden></p>
         <ul id="limit-custom" class="video-custom"></ul>
       </section>
-      <section class="admin-roles" aria-labelledby="roles-title">
+      <section id="admin-sec-roles" class="admin-roles" aria-labelledby="roles-title">
         <h3 id="roles-title">Rôles</h3>
         <label class="roles-field"><span>Compte</span><select id="role-account"></select></label>
         <div id="role-current" class="roles-current"></div>
