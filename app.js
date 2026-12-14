@@ -1387,7 +1387,7 @@
         ${bar('Quota de la semaine', weekAll, `${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length}`)}
         ${bar('Tokens en plus', bonusAll, 'Ne reviennent pas à la remise à zéro')}
         ${estimateText ? `<p class="muse-estimate ${estimateText[0]}">${icon('gauge', 14)} ${escapeHtml(estimateText[1])}</p>` : ''}
-        <small>Jauges relues automatiquement chaque heure${data.read_all_at ? ` · dernière lecture ${formatAgo(data.read_all_at)}` : ''}</small>
+        <small>Compte en cours relu chaque heure · tous les comptes avec le bouton, pas trop souvent (changer de compte sans arrêt rend Meta méfiant)${data.read_all_at ? ` · dernière lecture complète ${formatAgo(data.read_all_at)}` : ''}</small>
       </article>`;
     $('muse-accounts').innerHTML = summary + accounts.map((item) => {
       const week = clampPct(item.restant_semaine_pct);
