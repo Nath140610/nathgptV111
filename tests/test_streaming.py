@@ -51,7 +51,7 @@ def mock_transport(status=200, chunks=None, content_type='text/event-stream'):
     streams = []
 
     def handler(request):
-        if request.url.path == '/usage':  # limites d'utilisation : VM muette ici, le site laisse passer
+        if request.url.path in ('/usage', '/maintenance'):  # limites / maintenance : VM muette ici, le site laisse passer
             return httpx.Response(404)
         requests.append(request)
         stream = ChunkStream(chunks or [b'event: delta\ndata: {"text":"Bonjour"}\n\nevent: done\ndata: {}\n\n'])
@@ -151,7 +151,7 @@ def test_file_d_attente_visible(tmp_path):
     release = asyncio.Event()
 
     async def handler(request):
-        if request.url.path == '/usage':
+        if request.url.path in ('/usage', '/maintenance'):
             return httpx.Response(404)
         body = json.loads(request.content)
         if busy['left']:  # 1er appel : la VM fait encore une planche Cricut

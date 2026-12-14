@@ -356,3 +356,42 @@ def test_video_ratee_recuperee_dans_la_conversation(tmp_path):
             assert done['rescue'] == 'done' and 'error' not in done and done['videos'][0]['url'].startswith('/api/videos/')
             assert conv['messages'][2]['error'] == 'Réponse arrêtée.' and conv['updated_at'] > 2
     asyncio.run(run())
+
+
+def test_mode_maintenance_bloque_les_gens_pas_le_staff(tmp_path):
+    import asyncio
+    import json
+    import httpx
+    from server import Settings, create_app
+
+    state = {'on': False, 'message': 'En maintenance'}
+
+    def vm(request: httpx.Request):
+        if request.url.path == '/maintenance':
+            return httpx.Response(200, json={'ok': True, **state})
+        if request.url.path == '/admin/maintenance':
+            state.update(json.loads(request.content))
+            return httpx.Response(200, json={'ok': True, **state})
+        return httpx.Response(404)
+
+    async def run():
+        app = create_app(Settings(api_url='http://127.0.0.1:18765', api_token='jeton', database_path=tmp_path / 'db.sqlite3'),
+                         transport=httpx.MockTransport(vm))
+        origin = {'Origin': 'http://testserver'}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as staff, \
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as user:
+            await staff.post('/api/auth/signup', json={'pseudo': 'chef', 'password': 'motdepasse1'})
+            await user.post('/api/auth/signup', json={'pseudo': 'nina', 'password': 'motdepasse1'})
+            await app.state.store.set_role('chef', 'is_admin', True)
+            assert (await user.post('/api/admin/maintenance', json={'on': True}, headers=origin)).status_code == 403
+            r = await staff.post('/api/admin/maintenance', json={'on': True, 'message': 'Pause de 2 h'}, headers=origin)
+            assert r.json()['on'] is True and r.json()['message'] == 'Pause de 2 h'
+            assert (await user.get('/api/maintenance')).json()['on'] is True
+            body = {'prompt': 'salut', 'conversation_id': 'conversation_1', 'stream': True}
+            blocked = await user.post('/api/chat', json=body, headers=origin)
+            assert blocked.status_code == 503 and 'Pause de 2 h' in blocked.text
+            # le staff passe le contrôle de maintenance (il échoue plus loin, VM simulée)
+            assert (await staff.post('/api/chat', json=body, headers=origin)).status_code != 503
+            await staff.post('/api/admin/maintenance', json={'on': False}, headers=origin)
+            assert (await user.post('/api/chat', json=body, headers=origin)).status_code != 503
+    asyncio.run(run())

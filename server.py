@@ -1045,11 +1045,46 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         media_type = {v: k for k, v in IMAGE_TYPES.items()}[match.group(1)]
         return Response(data, media_type=media_type, headers={"Cache-Control": "private, max-age=14400"})
 
+    # ----- Mode maintenance : les envois sont coupés (le staff peut toujours tester) -----
+    maintenance_cache = {"at": 0.0, "state": {"on": False, "message": ""}}
+
+    async def maintenance_state(force: bool = False) -> dict:
+        if force or time.monotonic() - maintenance_cache["at"] > 10:
+            try:
+                response = await client.admin("GET", "/maintenance", read_timeout=5)
+                if response.status_code == 200:
+                    data = response.json()
+                    maintenance_cache["state"] = {"on": data.get("on") is True, "message": str(data.get("message") or "")[:300]}
+                    maintenance_cache["at"] = time.monotonic()
+            except (httpx.HTTPError, ValueError):
+                pass   # VM injoignable : on garde le dernier état connu
+        return maintenance_cache["state"]
+
+    @app.get("/api/maintenance")
+    async def maintenance_route(request: Request):
+        await current_account(request)
+        return {"ok": True, **await maintenance_state()}
+
+    @app.post("/api/admin/maintenance")
+    async def admin_maintenance(request: Request):
+        check_origin(request)
+        await admin_account(request)
+        payload = await read_json_body(request, 2048)
+        on, message = payload.get("on"), payload.get("message")
+        if not isinstance(on, bool) or (message is not None and (not isinstance(message, str) or len(message) > 300)):
+            raise HTTPException(400, detail="Réglage de maintenance invalide.")
+        body = {"on": on, **({"message": message} if message is not None else {})}
+        await admin_upstream("POST", "/admin/maintenance", body)
+        return {"ok": True, **await maintenance_state(force=True)}
+
     @app.post("/api/chat")
     async def chat(request: Request):
         check_origin(request)
         sid = request.cookies.get(COOKIE_NAME)
         account = await current_account(request)
+        maintenance = await maintenance_state()
+        if maintenance["on"] and not await store.is_admin(account["key"]):
+            raise HTTPException(503, detail=maintenance["message"] or "NathGPT est en maintenance.")
         payload = await read_json_body(request, MAX_CHAT_BODY_BYTES)
         prompt = payload.get("prompt")
         conversation_id = payload.get("conversation_id")

@@ -309,6 +309,7 @@
     dirtyChats.clear();
     showApp();
     syncConversations();
+    refreshMaintenance();
     setTimeout(askForNotifications, 4200);
     ensurePushSubscription();
     setTimeout(checkNotices, 1500);
@@ -543,8 +544,42 @@
     updateSendButton();
   }
   function renderAll() { renderSidebar(); renderWorkspace(); renderAttachments(); }
+  // ----- Mode maintenance -----
+  let maintenance = { on: false, message: '' };
+  function renderMaintenance() {
+    const blocked = maintenance.on && !account?.isAdmin;
+    $('maintenance-banner').hidden = !maintenance.on;
+    $('maintenance-text').textContent = maintenance.on ? (account?.isAdmin ? `Maintenance activée : les gens ne peuvent pas envoyer de message (toi si, tu es staff). ${maintenance.message}` : maintenance.message) : '';
+    $('message-input').disabled = blocked;
+    if (blocked) $('message-input').placeholder = 'NathGPT est en maintenance';
+    else if ($('message-input').placeholder === 'NathGPT est en maintenance') $('message-input').placeholder = 'Écris à NathGPT…';
+    if ($('maintenance-toggle')) {
+      $('maintenance-toggle').textContent = maintenance.on ? 'Désactiver' : 'Activer';
+      $('maintenance-toggle').classList.toggle('is-danger', !maintenance.on);
+      $('maintenance-state').textContent = maintenance.on ? 'Envois coupés pour les gens' : 'Envois ouverts';
+    }
+    updateSendButton();
+  }
+  async function refreshMaintenance() {
+    if (!account) return;
+    try { const data = await api('/api/maintenance'); maintenance = { on: data.on === true, message: String(data.message || '') }; } catch { return; }
+    renderMaintenance();
+  }
+  setInterval(refreshMaintenance, 30000);
+  $('maintenance-toggle').addEventListener('click', async () => {
+    const button = $('maintenance-toggle');
+    button.disabled = true;
+    try {
+      const message = $('maintenance-message').value.trim();
+      const data = await api('/api/admin/maintenance', { method: 'POST', body: JSON.stringify({ on: !maintenance.on, ...(message ? { message } : {}) }) });
+      maintenance = { on: data.on === true, message: String(data.message || '') };
+      renderMaintenance();
+      adminMessage(maintenance.on ? 'Maintenance activée : les gens ne peuvent plus envoyer de message.' : 'Maintenance désactivée : les envois sont rouverts.', '');
+    } catch (error) { adminMessage(error.message, 'is-error'); }
+    finally { button.disabled = false; }
+  });
   function updateSendButton() {
-    $('send-button').disabled = !pendingRequest && !$('message-input').value.trim();
+    $('send-button').disabled = (!pendingRequest && !$('message-input').value.trim()) || (!pendingRequest && maintenance.on && !account?.isAdmin);
     $('send-button').setAttribute('aria-label', pendingRequest ? 'Arrêter la réponse' : 'Envoyer le message');
     $('send-button').title = pendingRequest ? 'Arrêter la réponse' : 'Envoyer le message';
     $('send-button').innerHTML = pendingRequest ? '<span class="stop-symbol"></span>' : icon('arrow-up', 19);

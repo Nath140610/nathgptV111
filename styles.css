@@ -707,6 +707,11 @@ body{background:var(--bg)}
 .generated-image.is-editing{outline:2px solid var(--accent);outline-offset:3px;border-radius:18px}
 .edit-banner{display:flex;align-items:center;gap:8px;margin:0 auto 8px;max-width:760px;padding:8px 12px;border:1px solid #8fb4ff40;border-radius:12px;background:#8fb4ff14;color:#cfdcff;font-size:13px}
 .edit-banner[hidden]{display:none}
+.maintenance-banner{display:flex;align-items:center;gap:8px;margin:0 auto 8px;max-width:760px;padding:10px 12px;border:1px solid #f2c46d55;border-radius:12px;background:#f2c46d14;color:#f6dca6;font-size:13px;line-height:1.4}
+.maintenance-banner[hidden]{display:none}
+.maintenance-field{display:grid;gap:6px;margin-top:10px;font-size:13px;color:var(--muted)}
+.maintenance-field input{min-height:40px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:10px;background:var(--raised);color:var(--text);font:inherit}
+.maintenance-note{display:block;margin-top:6px;color:var(--faint)}
 .edit-banner button{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:13px;text-decoration:underline}
 .video-toggle[data-left="0"]{opacity:.55}
 
