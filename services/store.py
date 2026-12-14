@@ -24,6 +24,7 @@ import httpx
 SESSION_SECONDS = 60 * 60 * 24 * 30
 SALT_ALPHABET = string.ascii_letters + string.digits
 IMAGE_BUCKET = 'nathgpt-images'
+SECRET_BUCKET = 'nathgpt-secrets'  # blobs chiffrés par la VM (identifiants TikTok) : jamais lisibles ici
 IMAGE_TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}
 IMAGE_TTL_SECONDS = 60 * 60 * 4  # images générées gardées 4 h, puis supprimées
 PURGE_BATCH = 1000
@@ -332,6 +333,25 @@ class SQLiteStore:
     async def image_storage_status(self) -> str:
         return 'ok'
 
+    def _secret_path(self, key: str, name: str) -> Path:
+        return self.path.parent / 'secrets' / f'{image_folder(key)}_{name}.bin'
+
+    def _save_secret(self, key, name, data):
+        path = self._secret_path(key, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    async def save_secret(self, key: str, name: str, data: bytes) -> None:
+        await self._run(self._save_secret, key, name, data)
+
+    async def load_secret(self, key: str, name: str) -> bytes | None:
+        path = self._secret_path(key, name)
+        return await self._run(lambda: path.read_bytes() if path.is_file() else None)
+
+    async def delete_secret(self, key: str, name: str) -> None:
+        await self._run(lambda: self._secret_path(key, name).unlink(missing_ok=True))
+
 
 class SupabaseStore:
     """Production : Supabase via son API REST, avec la clé secrète du serveur."""
@@ -537,6 +557,34 @@ class SupabaseStore:
             await self.ensure_image_bucket()
             response = await self._storage_request('POST', path, content=data, headers=headers)
         if response.status_code >= 400:
+            raise self._storage_error(response)
+
+    async def save_secret(self, key: str, name: str, data: bytes) -> None:
+        """Blob déjà chiffré par la VM, rangé dans un bucket privé à part (pas purgé avec les images)."""
+        path = f'/object/{SECRET_BUCKET}/{image_folder(key)}/{name}.bin'
+        headers = {'Content-Type': 'application/octet-stream', 'x-upsert': 'true'}
+        response = await self._storage_request('POST', path, content=data, headers=headers)
+        if response.status_code >= 400 and 'bucket not found' in response.text.lower():
+            created = await self._storage_request('POST', '/bucket', json={
+                'id': SECRET_BUCKET, 'name': SECRET_BUCKET, 'public': False,
+                'file_size_limit': 64 * 1024, 'allowed_mime_types': ['application/octet-stream']})
+            if created.status_code >= 400 and 'already exists' not in created.text.lower():
+                raise self._storage_error(created)
+            response = await self._storage_request('POST', path, content=data, headers=headers)
+        if response.status_code >= 400:
+            raise self._storage_error(response)
+
+    async def load_secret(self, key: str, name: str) -> bytes | None:
+        response = await self._storage_request('GET', f'/object/{SECRET_BUCKET}/{image_folder(key)}/{name}.bin')
+        if response.status_code in (400, 404):
+            return None
+        if response.status_code >= 400:
+            raise self._storage_error(response)
+        return response.content
+
+    async def delete_secret(self, key: str, name: str) -> None:
+        response = await self._storage_request('DELETE', f'/object/{SECRET_BUCKET}', json={'prefixes': [f'{image_folder(key)}/{name}.bin']})
+        if response.status_code >= 400 and response.status_code != 404:
             raise self._storage_error(response)
 
     async def image_storage_status(self) -> str:

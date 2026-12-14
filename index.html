@@ -149,6 +149,36 @@
         <label class="maintenance-field"><span>Message affiché aux gens</span><input id="maintenance-message" type="text" maxlength="300" placeholder="NathGPT est en maintenance : réessaie un peu plus tard."></label>
         <small class="maintenance-note">Le staff peut toujours envoyer des messages pour tester.</small>
       </section>
+      <section id="tiktok-section" class="admin-muse tiktok" aria-labelledby="tiktok-title">
+        <div class="admin-muse-head"><h3 id="tiktok-title">TikTok</h3><small id="tiktok-credit">Publications automatiques</small></div>
+        <div id="tiktok-account" class="tiktok-account" data-state="deconnecte">
+          <div class="tiktok-status" aria-live="polite"><span class="tiktok-dot" aria-hidden="true"></span><span id="tiktok-status-text">Chargement…</span></div>
+          <p id="tiktok-message" class="tiktok-message" hidden></p>
+          <form id="tiktok-login" class="tiktok-form" hidden>
+            <input id="tiktok-user" type="text" autocomplete="username" maxlength="120" placeholder="E-mail ou nom d’utilisateur TikTok" required>
+            <input id="tiktok-pass" type="password" autocomplete="current-password" maxlength="200" placeholder="Mot de passe" required>
+            <button type="submit" class="tiktok-primary">Connecter le compte</button>
+          </form>
+          <form id="tiktok-code-form" class="tiktok-form tiktok-code" hidden>
+            <input id="tiktok-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code de confirmation" required>
+            <button type="submit" class="tiktok-primary">Valider le code</button>
+          </form>
+          <div class="tiktok-tools"><button id="tiktok-check" type="button" class="muse-reset" hidden>Vérifier</button><button id="tiktok-retry" type="button" class="muse-reset" hidden>Réessayer la connexion</button><button id="tiktok-logout" type="button" class="muse-reset" hidden>Déconnecter</button></div>
+          <small class="maintenance-note">Identifiant et mot de passe chiffrés (clé gardée sur la VM), rangés dans Supabase.</small>
+        </div>
+        <div id="autopost-list" class="autopost-list"></div>
+        <form id="autopost-form" class="autopost-form">
+          <h4 id="autopost-form-title">Nouvelle automatisation</h4>
+          <label class="maintenance-field"><span>Thème (Muse invente un sujet différent à chaque fois)</span><input id="autopost-theme" type="text" maxlength="200" placeholder="Une recette de cuisine" required></label>
+          <div class="autopost-row">
+            <label class="maintenance-field"><span>Heure</span><input id="autopost-time" type="time" value="08:00" required></label>
+            <label class="maintenance-field"><span>Durée</span><select id="autopost-seconds"><option value="10">10 s</option><option value="20">20 s</option><option value="30" selected>30 s</option><option value="40">40 s</option><option value="50">50 s</option><option value="60">60 s</option></select></label>
+          </div>
+          <div class="maintenance-field"><span>Jours</span><div id="autopost-days" class="autopost-days" role="group" aria-label="Jours"></div></div>
+          <label class="maintenance-field"><span>Hashtags à toujours mettre</span><input id="autopost-tags" type="text" maxlength="300" placeholder="#cuisine #recette"></label>
+          <div class="autopost-actions"><button type="submit" class="tiktok-primary" id="autopost-submit">Créer l’automatisation</button><button type="button" id="autopost-cancel" class="muse-reset" hidden>Annuler</button></div>
+        </form>
+      </section>
       <section class="admin-videos admin-stats" aria-labelledby="stats-title">
         <div class="admin-muse-head"><h3 id="stats-title">Statistiques</h3><div id="stats-range" class="admin-segment" role="radiogroup" aria-label="Période"><button type="button" data-days="7" class="is-active">7 jours</button><button type="button" data-days="30">30 jours</button></div></div>
         <div id="stats-body" class="stats-body"><p class="admin-empty">Chargement…</p></div>

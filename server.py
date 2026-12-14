@@ -616,6 +616,126 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         await admin_upstream("POST", "/admin/muse/pin", {"nom": name})
         return {"ok": True, "pinned": name}
 
+    # ----- TikTok du staff : connexion par la VM et publications automatiques -----
+    AUTOPOST_ID = re.compile(r"[a-f0-9]{12}")
+
+    async def tiktok_upstream(method: str, path: str, body: dict | None = None, *, owner: str | None = None,
+                              timeout: float = 20) -> dict:
+        try:
+            response = await client.admin(method, path, body, params={"owner": owner} if owner else None, read_timeout=timeout)
+        except httpx.HTTPError:
+            raise HTTPException(502, detail="La VM NathGPT ne répond pas.") from None
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code == 401:
+            raise HTTPException(502, detail="Token API refusé par la VM.")
+        if response.status_code >= 400:
+            message = (data.get("error") or {}).get("message") if isinstance(data, dict) else None
+            if response.status_code == 404 and not message:
+                message = "API de la VM trop ancienne : relance TOUT_FAIRE_TOUT_SEUL.bat."
+            status = response.status_code if response.status_code in (400, 404, 429) else 502
+            raise HTTPException(status, detail=str(message or "La VM NathGPT a renvoyé une erreur.")[:300])
+        return data if isinstance(data, dict) else {}
+
+    def tiktok_state(data: dict) -> dict:
+        return {k: data.get(k) for k in ("statut", "message", "pseudo", "depuis")}
+
+    @app.get("/api/admin/tiktok")
+    async def admin_tiktok(request: Request):
+        account = await admin_account(request)
+        data = await tiktok_upstream("GET", "/admin/tiktok")
+        saved = await store.load_secret(account["key"], "tiktok") is not None
+        return {"ok": True, **tiktok_state(data), "saved": saved}
+
+    @app.post("/api/admin/tiktok/connect")
+    async def admin_tiktok_connect(request: Request):
+        """Identifiants chiffrés par la VM (clé gardée là-bas) puis rangés dans Supabase ; jamais en clair ici."""
+        check_origin(request)
+        account = await admin_account(request)
+        payload = await read_json_body(request, 2048)
+        user, pwd = payload.get("username"), payload.get("password")
+        if not isinstance(user, str) or not isinstance(pwd, str) or not user.strip() or not pwd or len(user) > 120 or len(pwd) > 200:
+            raise HTTPException(400, detail="Identifiant ou mot de passe invalide.")
+        sealed = (await tiktok_upstream("POST", "/admin/tiktok/seal", {"username": user.strip(), "password": pwd})).get("sealed")
+        if not isinstance(sealed, str):
+            raise HTTPException(502, detail="La VM n'a pas chiffré les identifiants.")
+        await store.save_secret(account["key"], "tiktok", sealed.encode())
+        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed}, timeout=150)
+        return {"ok": True, **tiktok_state(data), "saved": True}
+
+    @app.post("/api/admin/tiktok/retry")
+    async def admin_tiktok_retry(request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        sealed = await store.load_secret(account["key"], "tiktok")
+        if not sealed:
+            raise HTTPException(404, detail="Aucun identifiant TikTok enregistré.")
+        data = await tiktok_upstream("POST", "/admin/tiktok/login", {"sealed": sealed.decode()}, timeout=150)
+        return {"ok": True, **tiktok_state(data), "saved": True}
+
+    @app.post("/api/admin/tiktok/code")
+    async def admin_tiktok_code(request: Request):
+        check_origin(request)
+        await admin_account(request)
+        code = str((await read_json_body(request, 256)).get("code") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9]{4,8}", code):
+            raise HTTPException(400, detail="Code invalide.")
+        data = await tiktok_upstream("POST", "/admin/tiktok/code", {"code": code}, timeout=90)
+        return {"ok": True, **tiktok_state(data), "saved": True}
+
+    @app.post("/api/admin/tiktok/check")
+    async def admin_tiktok_check(request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        data = await tiktok_upstream("POST", "/admin/tiktok/check", {}, timeout=60)
+        return {"ok": True, **tiktok_state(data), "saved": await store.load_secret(account["key"], "tiktok") is not None}
+
+    @app.post("/api/admin/tiktok/logout")
+    async def admin_tiktok_logout(request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        data = await tiktok_upstream("POST", "/admin/tiktok/logout", {}, timeout=60)
+        await store.delete_secret(account["key"], "tiktok")
+        return {"ok": True, **tiktok_state(data), "saved": False}
+
+    @app.get("/api/admin/autopost")
+    async def admin_autopost(request: Request):
+        account = await admin_account(request)
+        data = await tiktok_upstream("GET", "/admin/autopost", owner=image_folder(account["key"]))
+        return {"ok": True, "automations": data.get("automations") or [], "running": data.get("running"),
+                "usage": data.get("usage") or {}, "tiktok": tiktok_state(data.get("tiktok") or {})}
+
+    @app.post("/api/admin/autopost")
+    async def admin_autopost_save(request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        payload = await read_json_body(request, 4096)
+        body = {k: payload.get(k) for k in ("id", "nom", "theme", "seconds", "heure", "jours", "hashtags", "actif") if k in payload}
+        if body.get("id") is not None and not (isinstance(body["id"], str) and AUTOPOST_ID.fullmatch(body["id"])):
+            raise HTTPException(400, detail="Automatisation invalide.")
+        data = await tiktok_upstream("POST", "/admin/autopost", body, owner=image_folder(account["key"]))
+        return {"ok": True, "automation": data.get("automation")}
+
+    @app.delete("/api/admin/autopost/{auto_id}")
+    async def admin_autopost_delete(auto_id: str, request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        if not AUTOPOST_ID.fullmatch(auto_id):
+            raise HTTPException(400, detail="Automatisation invalide.")
+        await tiktok_upstream("DELETE", f"/admin/autopost/{auto_id}", owner=image_folder(account["key"]))
+        return {"ok": True}
+
+    @app.post("/api/admin/autopost/{auto_id}/run")
+    async def admin_autopost_run(auto_id: str, request: Request):
+        check_origin(request)
+        account = await admin_account(request)
+        if not AUTOPOST_ID.fullmatch(auto_id):
+            raise HTTPException(400, detail="Automatisation invalide.")
+        await tiktok_upstream("POST", f"/admin/autopost/{auto_id}/run", {}, owner=image_folder(account["key"]))
+        return {"ok": True}
+
     @app.post("/api/admin/muse/{name}/pause")
     async def admin_muse_pause(name: str, request: Request):
         """Compte Muse mis de côté (plus jamais utilisé) ou remis dans l'alternance."""
@@ -1400,7 +1520,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return {"ok": True}
 
     # ----- Limites d'utilisation (comptées sur la VM, par empreinte de compte) -----
-    USAGE_WORDS = {"chat": ("message", "messages"), "image": ("image", "images"), "video": ("vidéo", "vidéos")}
+    USAGE_WORDS = {"chat": ("message", "messages"), "image": ("image", "images"), "video": ("vidéo", "vidéos"),
+                   "autopost": ("publication auto", "publications auto")}
 
     async def nest_usage(account_key: str) -> dict | None:
         """Utilisation lue sur la VM. Si elle ne répond pas, on laisse passer : la VM revérifie de toute façon."""

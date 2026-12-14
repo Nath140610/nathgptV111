@@ -712,6 +712,71 @@ body{background:var(--bg)}
 .maintenance-field{display:grid;gap:6px;margin-top:10px;font-size:13px;color:var(--muted)}
 .maintenance-field input{min-height:40px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:10px;background:var(--raised);color:var(--text);font:inherit}
 .maintenance-note{display:block;margin-top:6px;color:var(--faint)}
+/* TikTok : compte du staff et publications automatiques */
+.tiktok{--ease:cubic-bezier(.2,.8,.2,1)}
+.tiktok-account{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);transition:border-color .25s var(--ease)}
+.tiktok-account[data-state="connecte"]{border-color:#7ee2a833}
+.tiktok-account[data-state="erreur"]{border-color:#ff8a8433}
+.tiktok-status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--text)}
+.tiktok-dot{width:8px;height:8px;border-radius:50%;background:var(--faint);transition:background .25s var(--ease),box-shadow .25s var(--ease)}
+.tiktok-account[data-state="connecte"] .tiktok-dot{background:var(--ok);box-shadow:0 0 0 4px #7ee2a81f}
+.tiktok-account[data-state="erreur"] .tiktok-dot{background:var(--bad)}
+.tiktok-account[data-state="code"] .tiktok-dot,.tiktok-account[data-state="captcha"] .tiktok-dot,.tiktok-account[data-state="attente"] .tiktok-dot{background:var(--warn)}
+.tiktok-account.is-busy .tiktok-dot{background:var(--accent);animation:tiktok-pulse 1s var(--ease) infinite}
+.tiktok-message{margin:0;font-size:13px;color:var(--muted);line-height:1.45}
+.tiktok-message.is-error{color:var(--bad)}
+.tiktok-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;animation:autopost-in .3s var(--ease) both}
+.tiktok-form[hidden]{display:none}
+.tiktok-code{grid-template-columns:minmax(0,220px) auto}
+.tiktok-form input,.autopost-form select{min-height:40px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:10px;background:var(--raised);color:var(--text);font:inherit}
+.tiktok-code input{letter-spacing:.2em;font-variant-numeric:tabular-nums}
+.tiktok-tools{display:flex;gap:8px;flex-wrap:wrap}
+.tiktok-tools:not(:has(button:not([hidden]))){display:none}
+.tiktok-primary{min-height:40px;padding:0 14px;border:0;border-radius:10px;background:var(--text);color:var(--bg);font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:transform .12s var(--ease),opacity .2s var(--ease)}
+.tiktok-primary:active{transform:scale(.97)}
+.tiktok-primary:disabled{opacity:.45;cursor:default}
+.autopost-list{display:flex;flex-direction:column;gap:10px}
+.autopost-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel);transition:border-color .25s var(--ease),opacity .25s var(--ease)}
+.autopost-card.is-new{animation:autopost-in .35s var(--ease) both}
+.autopost-card.is-off{opacity:.6}
+.autopost-card.is-running{border-color:#8fb4ff55}
+.autopost-card header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.autopost-card header div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.autopost-card strong{font-size:14px;color:var(--text);font-weight:600}
+.autopost-card header small{color:var(--muted);font-size:12px}
+.autopost-theme{margin:0;font-size:13px;color:#c9cad2}
+.autopost-theme span{color:var(--accent)}
+.autopost-progress{display:flex;flex-direction:column;gap:6px;animation:autopost-in .3s var(--ease) both}
+.autopost-progress ol{display:flex;gap:6px;margin:0;padding:0;list-style:none}
+.autopost-progress li{flex:1;padding:6px 8px;border-radius:8px;background:#ffffff08;color:var(--faint);font-size:12px;text-align:center;transition:background .3s var(--ease),color .3s var(--ease)}
+.autopost-progress li.is-done{color:var(--ok);background:#7ee2a814}
+.autopost-progress li.is-active{color:var(--text);background:#8fb4ff1f}
+.autopost-progress small{color:var(--muted);font-size:12px}
+.autopost-bar{position:relative;height:3px;border-radius:2px;background:#ffffff0d;overflow:hidden}
+.autopost-bar span{position:absolute;inset:0;width:40%;border-radius:2px;background:var(--accent);animation:autopost-bar 1.4s var(--ease) infinite}
+.autopost-history{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.autopost-history li{display:grid;grid-template-columns:8px 1fr auto;align-items:center;gap:8px;font-size:12.5px;color:#c9cad2}
+.autopost-history em{grid-column:2/4;font-style:normal;color:var(--bad);font-size:12px}
+.autopost-history time{color:var(--faint);font-variant-numeric:tabular-nums}
+.autopost-state{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.is-publiee .autopost-state{background:var(--ok)}
+.is-ratee .autopost-state{background:var(--bad)}
+.autopost-card footer{display:flex;gap:8px;flex-wrap:wrap}
+.autopost-card footer .tiktok-primary{min-height:34px}
+.autopost-card .muse-reset.is-danger{color:#ffb3b3;border-color:#ff6b6b40}
+.autopost-form{display:flex;flex-direction:column;gap:4px;padding:12px;border:1px dashed var(--line-strong);border-radius:12px}
+.autopost-form h4{margin:0 0 2px;font-size:14px;color:var(--text);font-weight:600}
+.autopost-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.autopost-days{display:flex;gap:6px}
+.autopost-days button{width:36px;height:36px;border:1px solid var(--line-strong);border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;transition:background .18s var(--ease),color .18s var(--ease),transform .12s var(--ease)}
+.autopost-days button[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.autopost-days button:active{transform:scale(.94)}
+.autopost-actions{display:flex;gap:8px;margin-top:8px}
+@keyframes autopost-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes autopost-bar{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@keyframes tiktok-pulse{50%{opacity:.35}}
+@media (max-width:640px){.tiktok-form{grid-template-columns:1fr}.tiktok-code{grid-template-columns:1fr auto}}
+@media (prefers-reduced-motion:reduce){.tiktok-form,.autopost-card.is-new,.autopost-progress,.autopost-bar span,.tiktok-account.is-busy .tiktok-dot{animation:none}}
 .edit-banner button{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:13px;text-decoration:underline}
 .video-toggle[data-left="0"]{opacity:.55}
 

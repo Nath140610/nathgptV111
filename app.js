@@ -1167,6 +1167,7 @@
 
   // ----- Menu « Utilisation » (façon Claude) -----
   const USAGE_KINDS = [['chat', 'Messages'], ['image', 'Images'], ['video', 'Vidéos']];
+  const LIMIT_KINDS = [...USAGE_KINDS, ['autopost', 'Publications auto']];   // réglables dans l'Admin seulement
   function formatReset(seconds) {
     const ms = seconds * 1000 - Date.now();
     if (ms <= 0) return 'maintenant';
@@ -1550,13 +1551,13 @@
     if (!limitData) return;
     const person = limitData.accounts.find((item) => item.key === $('limit-account').value);
     const isDefault = !person;
-    $('limit-table').innerHTML = `<thead><tr><th></th>${LIMIT_WINDOWS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${USAGE_KINDS.map(([kind, label]) => `<tr><th>${label}</th>${LIMIT_WINDOWS.map(([window]) => limitCell(kind, window,
+    $('limit-table').innerHTML = `<thead><tr><th></th>${LIMIT_WINDOWS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead><tbody>${LIMIT_KINDS.map(([kind, label]) => `<tr><th>${label}</th>${LIMIT_WINDOWS.map(([window]) => limitCell(kind, window,
       isDefault ? limitData.defaults?.[kind]?.[window] : person.usage?.[kind]?.[window],
       isDefault ? limitData.builtin?.[kind]?.[window] : limitData.defaults?.[kind]?.[window], isDefault)).join('')}</tr>`).join('')}</tbody>`;
     $('limit-hint').textContent = isDefault ? 'Limites de tout le monde · en gris : valeur d’origine · ∞ = illimité' : 'En gris : limite par défaut · ∞ = illimité';
-    const custom = limitData.accounts.filter((item) => USAGE_KINDS.some(([kind]) => LIMIT_WINDOWS.some(([window]) => item.usage?.[kind]?.[window]?.custom)));
+    const custom = limitData.accounts.filter((item) => LIMIT_KINDS.some(([kind]) => LIMIT_WINDOWS.some(([window]) => item.usage?.[kind]?.[window]?.custom)));
     $('limit-custom').innerHTML = custom.length
-      ? custom.map((item) => `<li><span>${escapeHtml(item.pseudo)}</span><code>${escapeHtml(USAGE_KINDS.flatMap(([kind, label]) => LIMIT_WINDOWS
+      ? custom.map((item) => `<li><span>${escapeHtml(item.pseudo)}</span><code>${escapeHtml(LIMIT_KINDS.flatMap(([kind, label]) => LIMIT_WINDOWS
         .filter(([window]) => item.usage[kind][window].custom)
         .map(([window]) => `${label.toLowerCase()} ${window === 'jour' ? '/jour' : '/sem.'} ${item.usage[kind][window].unlimited ? '∞' : item.usage[kind][window].limit}`)).join(' · '))}</code></li>`).join('')
       : '<li class="admin-empty">Personne n’a de limite spéciale</li>';
@@ -1634,8 +1635,184 @@
       scheduleAdmin();
     }, delay);
   }
+  // ----- TikTok : compte du staff et publications automatiques -----
+  const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+  const DAY_NAMES = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+  const STEPS = [['idee', 'Idée'], ['video', 'Vidéo'], ['publication', 'Publication']];
+  const TIKTOK_LABELS = { connecte: 'Connecté', deconnecte: 'Non connecté', connexion: 'Connexion…', code: 'Code demandé', captcha: 'Puzzle à résoudre', attente: 'En attente de TikTok', erreur: 'Échec de connexion' };
+  let tiktok = { statut: 'deconnecte', saved: false };
+  let autopost = { automations: [], running: null, usage: {} };
+  let tiktokBusy = false;
+  let selectedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
+  function renderDays() {
+    $('autopost-days').innerHTML = DAY_LETTERS.map((letter, day) => `<button type="button" data-day="${day}" aria-label="${DAY_NAMES[day]}" aria-pressed="${selectedDays.has(day)}">${letter}</button>`).join('');
+  }
+  function daysText(days) {
+    const list = [...(days || [])].sort();
+    if (list.length === 7) return 'Tous les jours';
+    if (list.join() === '0,1,2,3,4') return 'En semaine';
+    if (list.join() === '5,6') return 'Le week-end';
+    return list.map((day) => DAY_NAMES[day].slice(0, 3)).join(', ');
+  }
+  function renderTikTok() {
+    const state = tiktok.statut || 'deconnecte';
+    const box = $('tiktok-account');
+    box.dataset.state = state;
+    box.classList.toggle('is-busy', tiktokBusy);
+    $('tiktok-status-text').textContent = tiktokBusy ? 'TikTok répond…' : state === 'connecte' && tiktok.pseudo ? `Connecté · @${tiktok.pseudo}` : (TIKTOK_LABELS[state] || state);
+    const message = state === 'connecte' ? '' : (tiktok.message || '');
+    $('tiktok-message').hidden = !message;
+    $('tiktok-message').textContent = message;
+    $('tiktok-message').classList.toggle('is-error', state === 'erreur');
+    $('tiktok-login').hidden = !['deconnecte', 'erreur'].includes(state);
+    $('tiktok-code-form').hidden = state !== 'code';
+    $('tiktok-check').hidden = !['captcha', 'attente', 'connexion'].includes(state);
+    $('tiktok-retry').hidden = !(tiktok.saved && ['deconnecte', 'erreur'].includes(state));
+    $('tiktok-logout').hidden = state === 'deconnecte';
+    box.querySelectorAll('button, input').forEach((node) => { node.disabled = tiktokBusy; });
+    if (state === 'code' && !tiktokBusy) setTimeout(() => $('tiktok-code').focus(), 60);
+  }
+  function renderAutopost() {
+    const usage = autopost.usage || {};
+    const day = usage.jour || {}, week = usage.semaine || {};
+    $('tiktok-credit').textContent = day.unlimited ? 'Publications auto : illimitées' : `Publications auto : ${day.used ?? 0}/${day.limit ?? '–'} aujourd’hui · ${week.used ?? 0}/${week.limit ?? '–'} cette semaine`;
+    const running = autopost.running;
+    const known = new Set([...$('autopost-list').querySelectorAll('[data-autopost]')].map((node) => node.dataset.autopost));
+    $('autopost-list').innerHTML = autopost.automations.length ? autopost.automations.map((item) => {
+      const live = running && running.id === item.id;
+      const stepIndex = live ? STEPS.findIndex(([key]) => key === running.etape) : -1;
+      const history = (item.historique || []).filter((entry) => entry.statut !== 'en_cours').slice(0, 3);
+      return `<article class="autopost-card${live ? ' is-running' : ''}${item.actif ? '' : ' is-off'}${known.has(item.id) ? '' : ' is-new'}" data-autopost="${escapeHtml(item.id)}">
+        <header><div><strong>${escapeHtml(item.nom || item.theme)}</strong><small>${escapeHtml(daysText(item.jours))} · ${escapeHtml(item.heure)} · ${Number(item.seconds)} s</small></div>
+        <label class="admin-switch" title="${item.actif ? 'Active' : 'En pause'}"><input type="checkbox" data-autopost-toggle ${item.actif ? 'checked' : ''} aria-label="Automatisation active"><span></span></label></header>
+        <p class="autopost-theme">${escapeHtml(item.theme)}${(item.hashtags || []).length ? ` <span>${escapeHtml(item.hashtags.map((tag) => '#' + tag).join(' '))}</span>` : ''}</p>
+        ${live ? `<div class="autopost-progress"><ol>${STEPS.map(([key, label], index) => `<li class="${index < stepIndex ? 'is-done' : index === stepIndex ? 'is-active' : ''}">${label}</li>`).join('')}</ol><div class="autopost-bar"><span></span></div>${running.titre ? `<small>${escapeHtml(running.titre)}</small>` : ''}</div>` : ''}
+        ${history.length ? `<ul class="autopost-history">${history.map((entry) => `<li class="is-${escapeHtml(entry.statut)}"><span class="autopost-state"></span><span>${escapeHtml(entry.titre || (entry.statut === 'publiee' ? 'Vidéo' : 'Échec'))}</span><time>${formatAgo(entry.fin || entry.at)}</time>${entry.statut === 'ratee' ? `<em>${escapeHtml(entry.message || '')}</em>` : ''}</li>`).join('')}</ul>` : '<p class="admin-empty">Pas encore de publication.</p>'}
+        <footer><button type="button" class="tiktok-primary" data-autopost-run ${running ? 'disabled' : ''}>Publier maintenant</button><button type="button" class="muse-reset" data-autopost-edit>Modifier</button><button type="button" class="muse-reset is-danger" data-autopost-delete>Supprimer</button></footer>
+      </article>`;
+    }).join('') : '<p class="admin-empty">Aucune automatisation : crée la première ci-dessous.</p>';
+  }
+  async function refreshTikTok() {
+    if (!account?.isAdmin || $('admin-panel').hidden) return;
+    try {
+      const [state, list] = await Promise.all([tiktokBusy ? null : api('/api/admin/tiktok'), api('/api/admin/autopost')]);
+      if (state) tiktok = state;
+      autopost = list;
+    } catch (error) { if (!tiktokBusy) { tiktok = { ...tiktok, message: error.message }; } }
+    if (!tiktokBusy) renderTikTok();
+    renderAutopost();
+  }
+  async function tiktokAction(path, body = {}) {
+    tiktokBusy = true;
+    renderTikTok();
+    try { tiktok = await api(path, { method: 'POST', body: JSON.stringify(body) }); }
+    catch (error) { tiktok = { ...tiktok, statut: tiktok.statut === 'connecte' ? 'connecte' : 'erreur', message: error.message }; }
+    finally { tiktokBusy = false; renderTikTok(); }
+  }
+  $('tiktok-login').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const username = $('tiktok-user').value.trim(), password = $('tiktok-pass').value;
+    if (!username || !password) return;
+    await tiktokAction('/api/admin/tiktok/connect', { username, password });
+    $('tiktok-pass').value = '';
+  });
+  $('tiktok-code-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const code = $('tiktok-code').value.replace(/\s/g, '');
+    if (!code) return;
+    await tiktokAction('/api/admin/tiktok/code', { code });
+    $('tiktok-code').value = '';
+  });
+  $('tiktok-check').addEventListener('click', () => tiktokAction('/api/admin/tiktok/check'));
+  $('tiktok-retry').addEventListener('click', () => tiktokAction('/api/admin/tiktok/retry'));
+  $('tiktok-logout').addEventListener('click', () => tiktokAction('/api/admin/tiktok/logout'));
+  $('autopost-days').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-day]');
+    if (!button) return;
+    const day = Number(button.dataset.day);
+    if (selectedDays.has(day) && selectedDays.size > 1) selectedDays.delete(day); else selectedDays.add(day);
+    renderDays();
+  });
+  function resetAutopostForm() {
+    $('autopost-form').reset();
+    $('autopost-form').dataset.id = '';
+    $('autopost-form-title').textContent = 'Nouvelle automatisation';
+    $('autopost-submit').textContent = 'Créer l’automatisation';
+    $('autopost-cancel').hidden = true;
+    $('autopost-seconds').value = '30';
+    selectedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
+    renderDays();
+  }
+  $('autopost-cancel').addEventListener('click', resetAutopostForm);
+  $('autopost-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const id = $('autopost-form').dataset.id;
+    const item = autopost.automations.find((entry) => entry.id === id);
+    const body = { theme: $('autopost-theme').value.trim(), heure: $('autopost-time').value, seconds: Number($('autopost-seconds').value),
+      jours: [...selectedDays].sort(), hashtags: $('autopost-tags').value, actif: item ? item.actif : true, ...(id ? { id } : {}) };
+    $('autopost-submit').disabled = true;
+    try {
+      await api('/api/admin/autopost', { method: 'POST', body: JSON.stringify(body) });
+      adminMessage(id ? 'Automatisation modifiée.' : `Automatisation créée : ${daysText(body.jours).toLowerCase()} à ${body.heure}.`, '');
+      resetAutopostForm();
+      await refreshTikTok();
+    } catch (error) { adminMessage(error.message, 'is-error'); }
+    finally { $('autopost-submit').disabled = false; }
+  });
+  $('autopost-list').addEventListener('click', async (event) => {
+    const card = event.target.closest('[data-autopost]');
+    if (!card) return;
+    const item = autopost.automations.find((entry) => entry.id === card.dataset.autopost);
+    if (!item) return;
+    if (event.target.closest('[data-autopost-edit]')) {
+      $('autopost-form').dataset.id = item.id;
+      $('autopost-theme').value = item.theme;
+      $('autopost-time').value = item.heure;
+      $('autopost-seconds').value = String(item.seconds);
+      $('autopost-tags').value = (item.hashtags || []).map((tag) => '#' + tag).join(' ');
+      selectedDays = new Set(item.jours);
+      renderDays();
+      $('autopost-form-title').textContent = 'Modifier l’automatisation';
+      $('autopost-submit').textContent = 'Enregistrer';
+      $('autopost-cancel').hidden = false;
+      $('autopost-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const button = event.target.closest('[data-autopost-run], [data-autopost-delete]');
+    if (!button) return;
+    if (button.hasAttribute('data-autopost-delete') && button.dataset.armed !== '1') {
+      button.dataset.armed = '1';
+      button.textContent = 'Confirmer';
+      setTimeout(() => { if (button.isConnected) { button.dataset.armed = ''; button.textContent = 'Supprimer'; } }, 4000);
+      return;
+    }
+    button.disabled = true;
+    try {
+      if (button.hasAttribute('data-autopost-run')) {
+        await api(`/api/admin/autopost/${item.id}/run`, { method: 'POST' });
+        adminMessage('C’est parti : Muse invente le sujet, tourne la vidéo, puis NathGPT la publie (quelques minutes).', '');
+      } else {
+        await api(`/api/admin/autopost/${item.id}`, { method: 'DELETE' });
+      }
+      await refreshTikTok();
+    } catch (error) { adminMessage(error.message, 'is-error'); button.disabled = false; }
+  });
+  $('autopost-list').addEventListener('change', async (event) => {
+    const toggle = event.target.closest('[data-autopost-toggle]');
+    const card = event.target.closest('[data-autopost]');
+    const item = card && autopost.automations.find((entry) => entry.id === card.dataset.autopost);
+    if (!toggle || !item) return;
+    try {
+      await api('/api/admin/autopost', { method: 'POST', body: JSON.stringify({ ...item, actif: toggle.checked, hashtags: item.hashtags }) });
+      await refreshTikTok();
+    } catch (error) { adminMessage(error.message, 'is-error'); toggle.checked = !toggle.checked; }
+  });
+  renderDays();
+  setInterval(() => { if (!$('admin-panel').hidden) refreshTikTok(); }, 8000);
+
   function openAdmin() {
     if (!account?.isAdmin) return;
+    refreshTikTok();
     closeMenu(); closeSidebar();
     adminMessage('');
     $('admin-panel').hidden = false;
