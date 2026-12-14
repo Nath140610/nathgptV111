@@ -1084,3 +1084,91 @@ html.install-locked,html.install-locked body{overflow:hidden}
 .muse-estimate.ok{color:var(--ok)}
 .muse-estimate.busy{color:var(--warn)}
 .muse-total{grid-column:1/-1;border-style:solid}
+
+/* ===== Compte Tik : panneau à part (pas le style terminal de l'Admin) ===== */
+.tik-panel{--ease:cubic-bezier(.2,.8,.2,1);position:fixed;inset:0;z-index:160;overflow-y:auto;overscroll-behavior:contain;background:#0b0c0f;padding:calc(20px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
+.tik-panel[hidden]{display:none}
+.tik-sheet{width:min(880px,100%);margin:0 auto;display:flex;flex-direction:column;gap:16px;animation:tik-rise .4s var(--ease) both}
+.tik-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:4px 4px 8px}
+.tik-kicker{margin:0 0 4px;color:var(--faint);font-size:12px}
+.tik-head h2{margin:0;font-size:28px;font-weight:600;letter-spacing:-.02em;color:var(--text)}
+.tik-icon{width:40px;height:40px;display:grid;place-items:center;border:1px solid var(--line-strong);border-radius:12px;background:transparent;color:var(--muted);cursor:pointer;transition:background .18s var(--ease),color .18s var(--ease)}
+.tik-icon:hover{background:#ffffff0a;color:var(--text)}
+.tik-toast{margin:0;padding:10px 14px;border-radius:12px;background:var(--raised);border:1px solid var(--line-strong);color:var(--text);font-size:13.5px;animation:tik-rise .25s var(--ease) both}
+.tik-toast.ok{border-color:#7ee2a840;color:#b9f3cf}
+.tik-toast.bad{border-color:#ff8a8440;color:#ffc2be}
+.tik-top{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start}
+.tik-card{display:flex;flex-direction:column;gap:14px;padding:20px;border:1px solid var(--line-strong);border-radius:16px;background:#121318}
+.tik-card h3,.tik-section h3{margin:0;font-size:15px;font-weight:600;color:var(--text)}
+.tik-who{display:flex;align-items:center;gap:14px}
+.tik-avatar{width:52px;height:52px;flex:none;display:grid;place-items:center;border-radius:50%;background:#1d1f26;color:var(--text);font-size:20px;font-weight:600;box-shadow:0 0 0 2px #121318,0 0 0 4px var(--line-strong);transition:box-shadow .3s var(--ease)}
+.tik-account[data-state="connecte"] .tik-avatar{box-shadow:0 0 0 2px #121318,0 0 0 4px var(--ok)}
+.tik-account[data-state="erreur"] .tik-avatar{box-shadow:0 0 0 2px #121318,0 0 0 4px var(--bad)}
+.tik-account[data-state="code"] .tik-avatar,.tik-account[data-state="captcha"] .tik-avatar,.tik-account[data-state="attente"] .tik-avatar{box-shadow:0 0 0 2px #121318,0 0 0 4px var(--warn)}
+.tik-who-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.tik-name{font-size:17px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tik-state{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:13px}
+.tik-account .tiktok-dot{width:7px;height:7px}
+.tik-account.is-busy .tiktok-dot{background:var(--accent);animation:tiktok-pulse 1s var(--ease) infinite}
+.tik-note{margin:0;padding:10px 12px;border-radius:10px;background:#ffffff06;color:#c9cad2;font-size:13px;line-height:1.5}
+.tik-note.is-bad{background:#ff8a8412;color:#ffc2be}
+.tik-login,.tik-code{display:grid;grid-template-columns:1fr 1fr;gap:12px;animation:tik-rise .3s var(--ease) both}
+.tik-login[hidden],.tik-code[hidden]{display:none}
+.tik-code{grid-template-columns:minmax(0,240px) auto;align-items:end}
+.tik-login .tik-primary{grid-column:1/-1;justify-self:start}
+.tik-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--muted);font-size:12.5px}
+.tik-field input[type=text],.tik-field input[type=password],.tik-field input[type=time]{min-height:44px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:#0d0e12;color:var(--text);font:inherit;font-size:14.5px;outline:none;transition:border-color .18s var(--ease),box-shadow .18s var(--ease)}
+.tik-field input:focus{border-color:#8fb4ff80;box-shadow:0 0 0 3px #8fb4ff1f}
+.tik-code input{letter-spacing:.35em;font-variant-numeric:tabular-nums;font-size:18px!important;text-align:center}
+.tik-risk{grid-column:1/-1;display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border:1px solid #f2c46d33;border-radius:12px;background:#f2c46d0b;color:#e9d3a3;font-size:13px;line-height:1.5;cursor:pointer}
+.tik-risk input{margin-top:3px;width:16px;height:16px;flex:none;accent-color:var(--warn)}
+.tik-risk b{font-weight:600;color:#ffe2a8}
+.tik-tools{display:flex;gap:8px;flex-wrap:wrap}
+.tik-tools:not(:has(button:not([hidden]))){display:none}
+.tik-fine{display:flex;align-items:center;gap:6px;margin:0;color:var(--faint);font-size:12px;line-height:1.5}
+.tik-primary{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--text);color:#0b0c0f;font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:transform .12s var(--ease),opacity .2s var(--ease),background .18s var(--ease)}
+.tik-primary:hover{background:#ffffff}
+.tik-primary:active{transform:scale(.97)}
+.tik-primary:disabled{opacity:.4;cursor:default;transform:none}
+.tik-ghost{min-height:40px;padding:0 14px;border:1px solid var(--line-strong);border-radius:12px;background:transparent;color:#d6d7dd;font:inherit;font-size:13.5px;cursor:pointer;transition:background .18s var(--ease),color .18s var(--ease),border-color .18s var(--ease)}
+.tik-ghost:hover{background:#ffffff0a;color:var(--text)}
+.tik-ghost.is-danger{color:#ffb3ae;border-color:#ff8a8433}
+.tik-ghost.is-danger:hover{background:#ff8a8414}
+.tik-ghost[data-armed="1"]{background:#ff8a84;color:#1a0507;border-color:#ff8a84}
+.tik-small{min-height:36px;padding:0 13px;font-size:13px;border-radius:10px}
+.tik-meters{display:flex;flex-direction:column;gap:14px}
+.tik-meter>div{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px;color:var(--muted);font-size:13px}
+.tik-meter b{font-size:22px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.tik-meter b small{font-size:13px;color:var(--faint);font-weight:500}
+.tik-meter i{display:block;height:6px;border-radius:3px;background:#ffffff0d;overflow:hidden}
+.tik-meter i span{display:block;height:100%;border-radius:3px;background:var(--accent);transform-origin:left;transition:transform .6s var(--ease)}
+.tik-meter.is-full i span{background:var(--bad)}
+.tik-section{display:flex;flex-direction:column;gap:12px}
+.tik-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 4px 0}
+.tik-section-head small{color:var(--faint);font-size:12.5px}
+.tik-panel .autopost-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.tik-panel .autopost-card{gap:12px;padding:18px;border-radius:16px;background:#121318;border-color:var(--line-strong);transition:border-color .25s var(--ease),opacity .25s var(--ease),transform .2s var(--ease)}
+.tik-panel .autopost-card:hover{border-color:#ffffff2e}
+.tik-panel .autopost-card strong{font-size:15px}
+.tik-panel .autopost-card header small{font-size:12.5px;line-height:1.5}
+.autopost-next{font-style:normal;color:var(--accent)}
+.tik-panel .autopost-theme{font-size:13.5px;line-height:1.5;color:#c9cad2}
+.tik-panel .autopost-progress li{border-radius:10px;padding:8px}
+.tik-panel .autopost-card footer{padding-top:4px;border-top:1px solid var(--line)}
+.tik-panel .autopost-card footer{padding-top:12px}
+.tik-empty{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:6px;padding:32px 20px;border:1px dashed var(--line-strong);border-radius:16px;color:var(--muted);text-align:center}
+.tik-empty span{color:var(--faint);margin-bottom:4px}
+.tik-empty p{margin:0;color:var(--text);font-size:14.5px}
+.tik-empty small{max-width:380px;font-size:13px;line-height:1.5}
+.tik-panel .autopost-form{gap:14px}
+.tik-panel .autopost-row{display:grid;grid-template-columns:160px 1fr;gap:14px}
+.tik-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tik-chips button{min-width:44px;height:40px;padding:0 12px;border:1px solid var(--line-strong);border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:13.5px;cursor:pointer;transition:background .18s var(--ease),color .18s var(--ease),border-color .18s var(--ease),transform .12s var(--ease)}
+.tik-chips button:hover{color:var(--text);border-color:#ffffff30}
+.tik-chips button[aria-checked="true"],.tik-chips button[aria-pressed="true"]{background:var(--text);color:#0b0c0f;border-color:var(--text)}
+.tik-chips button:active{transform:scale(.95)}
+.tik-panel .autopost-days button{width:auto;height:40px}
+.tik-panel .autopost-actions{margin-top:2px}
+@keyframes tik-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:720px){.tik-top{grid-template-columns:1fr}.tik-login{grid-template-columns:1fr}.tik-panel .autopost-row{grid-template-columns:1fr}.tik-head h2{font-size:24px}.tik-panel .autopost-list{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.tik-sheet,.tik-toast,.tik-login,.tik-code{animation:none}.tik-meter i span{transition:none}}

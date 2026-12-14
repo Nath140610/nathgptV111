@@ -1655,16 +1655,42 @@
     if (list.join() === '5,6') return 'Le week-end';
     return list.map((day) => DAY_NAMES[day].slice(0, 3)).join(', ');
   }
+  function nextRunText(item) {
+    const [h, m] = String(item.heure).split(':').map(Number);
+    const now = new Date();
+    for (let add = 0; add < 8; add += 1) {
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h, m);
+      const pyDay = (at.getDay() + 6) % 7;
+      const doneToday = add === 0 && item.dernier_jour === `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+      if ((item.jours || []).includes(pyDay) && at > now && !doneToday) {
+        const when = add === 0 ? 'aujourd’hui' : add === 1 ? 'demain' : DAY_NAMES[pyDay];
+        return `prochaine ${when} ${item.heure}`;
+      }
+    }
+    return '';
+  }
+  function syncDurations() {
+    const value = $('autopost-seconds').value;
+    $('autopost-durations').querySelectorAll('[data-sec]').forEach((node) => node.setAttribute('aria-checked', String(node.dataset.sec === value)));
+  }
+  $('autopost-durations').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-sec]');
+    if (!button) return;
+    $('autopost-seconds').value = button.dataset.sec;
+    syncDurations();
+  });
   function renderTikTok() {
     const state = tiktok.statut || 'deconnecte';
     const box = $('tiktok-account');
     box.dataset.state = state;
     box.classList.toggle('is-busy', tiktokBusy);
-    $('tiktok-status-text').textContent = tiktokBusy ? 'TikTok répond…' : state === 'connecte' && tiktok.pseudo ? `Connecté · @${tiktok.pseudo}` : (TIKTOK_LABELS[state] || state);
+    $('tiktok-status-text').textContent = state === 'connecte' ? (tiktok.pseudo ? `@${tiktok.pseudo}` : 'Compte connecté') : 'Ton compte TikTok';
+    $('tiktok-state-label').textContent = tiktokBusy ? 'TikTok répond…' : (TIKTOK_LABELS[state] || state);
+    $('tiktok-avatar').textContent = state === 'connecte' && tiktok.pseudo ? tiktok.pseudo[0].toUpperCase() : '♪';
     const message = state === 'connecte' ? '' : (tiktok.message || '');
     $('tiktok-message').hidden = !message;
     $('tiktok-message').textContent = message;
-    $('tiktok-message').classList.toggle('is-error', state === 'erreur');
+    $('tiktok-message').classList.toggle('is-bad', state === 'erreur');
     $('tiktok-login').hidden = !['deconnecte', 'erreur'].includes(state);
     $('tiktok-code-form').hidden = state !== 'code';
     $('tiktok-check').hidden = !['captcha', 'attente', 'connexion'].includes(state);
@@ -1676,7 +1702,12 @@
   function renderAutopost() {
     const usage = autopost.usage || {};
     const day = usage.jour || {}, week = usage.semaine || {};
-    $('tiktok-credit').textContent = day.unlimited ? 'Publications auto : illimitées' : `Publications auto : ${day.used ?? 0}/${day.limit ?? '–'} aujourd’hui · ${week.used ?? 0}/${week.limit ?? '–'} cette semaine`;
+    const meter = (label, w) => {
+      const limit = Number(w.limit), used = Number(w.used) || 0;
+      const pct = w.unlimited || !limit ? 0 : Math.min(100, (used / limit) * 100);
+      return `<div class="tik-meter${pct >= 100 ? ' is-full' : ''}"><div><span>${label}</span><b>${w.unlimited ? '∞' : `${used}<small>/${Number.isFinite(limit) ? limit : '–'}</small>`}</b></div><i><span style="transform:scaleX(${pct / 100})"></span></i></div>`;
+    };
+    $('tiktok-credit').innerHTML = meter('Aujourd’hui', day) + meter('Cette semaine', week);
     const running = autopost.running;
     const known = new Set([...$('autopost-list').querySelectorAll('[data-autopost]')].map((node) => node.dataset.autopost));
     $('autopost-list').innerHTML = autopost.automations.length ? autopost.automations.map((item) => {
@@ -1684,18 +1715,19 @@
       const stepIndex = live ? STEPS.findIndex(([key]) => key === running.etape) : -1;
       const history = (item.historique || []).filter((entry) => entry.statut !== 'en_cours').slice(0, 3);
       return `<article class="autopost-card${live ? ' is-running' : ''}${item.actif ? '' : ' is-off'}${known.has(item.id) ? '' : ' is-new'}" data-autopost="${escapeHtml(item.id)}">
-        <header><div><strong>${escapeHtml(item.nom || item.theme)}</strong><small>${escapeHtml(daysText(item.jours))} · ${escapeHtml(item.heure)} · ${Number(item.seconds)} s</small></div>
+        <header><div><strong>${escapeHtml(item.nom || item.theme)}</strong><small>${escapeHtml(daysText(item.jours))} · ${escapeHtml(item.heure)} · ${Number(item.seconds)} s${item.actif && !live ? ` · <em class="autopost-next">${escapeHtml(nextRunText(item))}</em>` : ''}</small></div>
         <label class="admin-switch" title="${item.actif ? 'Active' : 'En pause'}"><input type="checkbox" data-autopost-toggle ${item.actif ? 'checked' : ''} aria-label="Automatisation active"><span></span></label></header>
         <p class="autopost-theme">${escapeHtml(item.theme)}${(item.hashtags || []).length ? ` <span>${escapeHtml(item.hashtags.map((tag) => '#' + tag).join(' '))}</span>` : ''}</p>
         ${live ? `<div class="autopost-progress"><ol>${STEPS.map(([key, label], index) => `<li class="${index < stepIndex ? 'is-done' : index === stepIndex ? 'is-active' : ''}">${label}</li>`).join('')}</ol><div class="autopost-bar"><span></span></div>${running.titre ? `<small>${escapeHtml(running.titre)}</small>` : ''}</div>` : ''}
-        ${history.length ? `<ul class="autopost-history">${history.map((entry) => `<li class="is-${escapeHtml(entry.statut)}"><span class="autopost-state"></span><span>${escapeHtml(entry.titre || (entry.statut === 'publiee' ? 'Vidéo' : 'Échec'))}</span><time>${formatAgo(entry.fin || entry.at)}</time>${entry.statut === 'ratee' ? `<em>${escapeHtml(entry.message || '')}</em>` : ''}</li>`).join('')}</ul>` : '<p class="admin-empty">Pas encore de publication.</p>'}
-        <footer><button type="button" class="tiktok-primary" data-autopost-run ${running ? 'disabled' : ''}>Publier maintenant</button><button type="button" class="muse-reset" data-autopost-edit>Modifier</button><button type="button" class="muse-reset is-danger" data-autopost-delete>Supprimer</button></footer>
+        ${history.length ? `<ul class="autopost-history">${history.map((entry) => `<li class="is-${escapeHtml(entry.statut)}"><span class="autopost-state"></span><span>${escapeHtml(entry.titre || (entry.statut === 'publiee' ? 'Vidéo' : 'Échec'))}</span><time>${formatAgo(entry.fin || entry.at)}</time>${entry.statut === 'ratee' ? `<em>${escapeHtml(entry.message || '')}</em>` : ''}</li>`).join('')}</ul>` : '<p class="tik-fine">Pas encore de publication.</p>'}
+        <footer><button type="button" class="tik-primary tik-small" data-autopost-run ${running ? 'disabled' : ''}>Publier maintenant</button><button type="button" class="tik-ghost tik-small" data-autopost-edit>Modifier</button><button type="button" class="tik-ghost tik-small is-danger" data-autopost-delete>Supprimer</button></footer>
       </article>`;
-    }).join('') : '<p class="admin-empty">Aucune automatisation : crée la première ci-dessous.</p>';
+    }).join('') : '<div class="tik-empty"><span data-icon="film" data-size="22"></span><p>Aucune automatisation pour l’instant.</p><small>Choisis un thème et une heure ci-dessous : chaque jour, une nouvelle vidéo part toute seule.</small></div>';
+    $('autopost-list').querySelectorAll('.tik-empty [data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon, Number(node.dataset.size) || 18); });
   }
   function tiktokMessage(text, tone = '') {
     $('tiktok-panel-message').textContent = text;
-    $('tiktok-panel-message').className = `admin-message ${tone}`;
+    $('tiktok-panel-message').className = `tik-toast ${tone}`;
     $('tiktok-panel-message').hidden = !text;
   }
   function openTikTok() {
@@ -1760,6 +1792,7 @@
     $('autopost-submit').textContent = 'Créer l’automatisation';
     $('autopost-cancel').hidden = true;
     $('autopost-seconds').value = '30';
+    syncDurations();
     selectedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
     renderDays();
   }
@@ -1789,6 +1822,7 @@
       $('autopost-theme').value = item.theme;
       $('autopost-time').value = item.heure;
       $('autopost-seconds').value = String(item.seconds);
+      syncDurations();
       $('autopost-tags').value = (item.hashtags || []).map((tag) => '#' + tag).join(' ');
       selectedDays = new Set(item.jours);
       renderDays();
