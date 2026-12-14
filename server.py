@@ -97,6 +97,8 @@ class ChatJob:
         self.listeners = 0       # navigateurs qui suivent la réponse en direct
         self.hidden = False      # app passée en arrière-plan (signalé par le navigateur)
         self.cancelled = False   # bouton « Arrêter »
+        self.progress: dict | None = None   # dernière étape (vidéo longue) : pour reprendre l'affichage au retour
+        self.queue: dict | None = None
         self._changed = asyncio.Event()
 
     def add(self, kind: str, data: dict) -> None:
@@ -113,6 +115,10 @@ class ChatJob:
             self.done = data
         elif kind == "error":
             self.error = data
+        elif kind == "progress":
+            self.progress = data
+        elif kind == "queue":
+            self.queue = data
         self._changed.set()
 
     def finish(self) -> None:
@@ -130,7 +136,7 @@ class ChatJob:
 
     def summary(self) -> dict:
         return {"finished": self.finished, "answer": self.answer, "images": self.images, "videos": self.videos,
-                "done": self.done, "error": self.error}
+                "done": self.done, "error": self.error, "progress": self.progress, "queue": self.queue}
 
 
 class RateGate:
@@ -1354,6 +1360,41 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 await send_push(account["key"], {"title": title, "body": body[:140], "chatId": conversation_id,
                                                  "tag": f"reply-{conversation_id}"}, push_subject)
 
+        async def save_unwatched():
+            """App fermée pendant la génération : la réponse finie est écrite dans la conversation enregistrée,
+            pour la retrouver au retour (même plus d'une heure après, ou sur un autre appareil)."""
+            if job.cancelled or job.listeners:
+                return
+            try:
+                for conv in await store.list_conversations(account["key"]):
+                    if conv.get("id") != conversation_id:
+                        continue
+                    messages = conv.get("messages") or []
+                    hit = False
+                    for message in messages:
+                        if not (isinstance(message, dict) and message.get("id") == request_id and message.get("state") == "streaming"):
+                            continue
+                        message.update(content=job.answer, state="done")
+                        if job.images:
+                            message["images"] = [{"url": i.get("url", ""), "filename": i.get("filename", "")} for i in job.images]
+                        if job.videos:
+                            message["videos"] = [{"url": v.get("url", ""), "filename": v.get("filename", "")} for v in job.videos]
+                        if job.error:
+                            message["error"] = str(job.error.get("message") or "La réponse a échoué.")
+                        elif getattr(job, "task_kind", "") == "video" and not job.videos:
+                            message["error"] = "Muse a répondu sans vidéo. Elle n’a pas été comptée : réessaie."
+                        elif not (job.answer.strip() or job.images or job.videos):
+                            message["error"] = "NathGPT a renvoyé une réponse vide."
+                        for key in ("queue", "progress", "preview"):
+                            message.pop(key, None)
+                        hit = True
+                    if hit:
+                        now = int(time.time() * 1000)
+                        await store.save_conversation(account["key"], conversation_id, conv.get("title") or "Conversation",
+                                                      messages, conv.get("created_at") or now, now)
+            except Exception:
+                LOG.exception("Réponse finie non enregistrée dans la conversation")
+
         async def produce():
             """Lit la réponse de l'API jusqu'au bout, même si le navigateur se déconnecte (iPhone en veille…)."""
             answer = ""
@@ -1430,6 +1471,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     await http_client.aclose()
                 await gate.release(sid)
                 asyncio.create_task(notify_done())
+                asyncio.create_task(save_unwatched())
 
         job.task = asyncio.create_task(produce())
 

@@ -273,3 +273,76 @@ def test_heartbeat_while_image_is_generating(tmp_path, monkeypatch):
             assert 'event: done' in response.text
 
     run(scenario())
+
+
+class GatedStream(httpx.AsyncByteStream):
+    """Réponse de la VM : une étape, puis attend qu'on la libère avant de finir."""
+    def __init__(self, gate):
+        self.gate = gate
+
+    async def __aiter__(self):
+        yield b'event: progress\ndata: {"step":"scene","scene":1,"total":3}\n\n'
+        await self.gate.wait()
+        yield b'event: delta\ndata: {"text":"Voici la recette"}\n\nevent: done\ndata: {}\n\n'
+
+    async def aclose(self):
+        pass
+
+
+def test_app_fermee_pendant_la_generation(tmp_path):
+    """On quitte l'app en pleine génération : elle continue, la réponse est enregistrée et récupérable."""
+    async def scenario():
+        gate = asyncio.Event()
+
+        def handler(request):
+            if request.url.path in ('/usage', '/maintenance', '/v1/cancel'):
+                return httpx.Response(404)
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=GatedStream(gate))
+
+        app = create_app(Settings('http://127.0.0.1:18765', 'test-secret', tmp_path / 'db.sqlite3'), transport=httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            await signup(client)
+            origin = {'Origin': 'http://testserver'}
+            conv, req = 'conversation_9', 'reponse_123'
+            streaming = {'id': req, 'role': 'assistant', 'content': '', 'task': 'chat', 'state': 'streaming'}
+            await client.put(f'/api/conversations/{conv}', headers=origin, json={'title': 'Recette', 'messages': [
+                {'id': 'question_1', 'role': 'user', 'content': 'une recette'}, streaming]})
+            cookie = '; '.join(f'{k}={v}' for k, v in client.cookies.items())
+            body = json.dumps({'prompt': 'une recette', 'conversation_id': conv, 'request_id': req, 'stream': True}).encode()
+            scope = {'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'method': 'POST', 'scheme': 'http',
+                     'path': '/api/chat', 'raw_path': b'/api/chat', 'query_string': b'', 'root_path': '',
+                     'headers': [(b'host', b'testserver'), (b'origin', b'http://testserver'), (b'content-type', b'application/json'),
+                                 (b'cookie', cookie.encode())], 'client': ('127.0.0.1', 1), 'server': ('testserver', 80)}
+            got_body = asyncio.Event()
+            sent = [False]
+
+            async def receive():
+                if not sent[0]:
+                    sent[0] = True
+                    return {'type': 'http.request', 'body': body, 'more_body': False}
+                await got_body.wait()
+                return {'type': 'http.disconnect'}   # l'app est fermée
+
+            async def send(message):
+                if message['type'] == 'http.response.body' and b'progress' in message.get('body', b''):
+                    got_body.set()
+
+            await asyncio.wait_for(app(scope, receive, send), 10)
+            # Toujours en cours sur le serveur : l'étape est visible au retour.
+            partial = (await client.get(f'/api/chat/result/{req}')).json()
+            assert partial['finished'] is False and partial['progress']['scene'] == 1
+            gate.set()
+            for _ in range(100):
+                result = (await client.get(f'/api/chat/result/{req}')).json()
+                if result['finished']:
+                    break
+                await asyncio.sleep(0.02)
+            assert result['answer'] == 'Voici la recette'
+            for _ in range(100):
+                saved = (await client.get('/api/conversations')).json()['conversations'][0]['messages'][1]
+                if saved.get('state') == 'done':
+                    break
+                await asyncio.sleep(0.02)
+            assert saved['state'] == 'done' and saved['content'] == 'Voici la recette' and 'error' not in saved
+
+    run(scenario())

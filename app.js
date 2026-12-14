@@ -185,7 +185,9 @@
     }
     renderUsageCost();
   }
-  const restoreChats = (key) => readJSON(chatKey(key), []).map((chat) => ({ ...chat, messages: chat.messages.map((message) => message.state === 'streaming' ? { ...message, state: 'done', error: 'Réponse interrompue.' } : message) }));
+  // Une réponse « en cours » n'est plus marquée interrompue : la génération a continué sur le serveur,
+  // resumePending() va la chercher (voir plus bas).
+  const restoreChats = (key) => readJSON(chatKey(key), []);
   async function api(path, options = {}) {
     const response = await fetch(path, { credentials: 'same-origin', ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
     const payload = await response.json().catch(() => ({}));
@@ -234,6 +236,7 @@
       renderAll();
       if (dirtyChats.size) scheduleSync(200);
     } catch { /* hors ligne : la copie locale reste utilisable */ }
+    resumePending();
   }
 
   let account = null;
@@ -847,6 +850,7 @@
       if (!completed) throw new Error('La réponse a été interrompue.');
       await finishReply();
     } catch (error) {
+      if (leavingPage) return;   // l'app se ferme : la génération continue sur le serveur
       if (error.name === 'AbortError') {
         assistant.error = 'Réponse arrêtée.';
         api('/api/chat/stop', { method: 'POST', body: JSON.stringify({ request_id: assistant.id }) }).catch(() => {});
@@ -866,12 +870,14 @@
         }
       }
     } finally {
-      assistant.state = 'done';
-      assistant.queue = null;
-      delete assistant.preview;   // aperçu temporaire : jamais gardé dans l'historique
-      pendingRequest = null;
-      pendingRequestId = null;
-      saveChats(updated.id); updateAssistant(updated, assistant); updateSendButton();
+      if (!leavingPage) {
+        assistant.state = 'done';
+        assistant.queue = null;
+        delete assistant.preview;   // aperçu temporaire : jamais gardé dans l'historique
+        pendingRequest = null;
+        pendingRequestId = null;
+        saveChats(updated.id); updateAssistant(updated, assistant); updateSendButton();
+      }
     }
     function applyResult(result) {
       assistant.content = String(result.answer || '');
@@ -928,9 +934,62 @@
     error.fromServer = true;
     return error;
   }
-  // Interroge le serveur jusqu'à la fin de la réponse (6 min max). null si le serveur ne la connaît pas.
-  async function recoverReply(requestId, signal, onPartial) {
-    const deadline = Date.now() + 6 * 60 * 1000;
+  // Réponses encore « en cours » au retour dans l'app (fermée pendant la génération) : on les reprend.
+  const resuming = new Set();
+  function resumePending() {
+    for (const chat of chats) {
+      for (const message of chat.messages || []) {
+        if (message.role !== 'assistant' || message.state !== 'streaming' || message.id === pendingRequestId || resuming.has(message.id)) continue;
+        resuming.add(message.id);
+        resumeReply(chat.id, message.id).finally(() => resuming.delete(message.id));
+      }
+    }
+  }
+  async function resumeReply(chatId, messageId) {
+    const find = () => {
+      const chat = chats.find((item) => item.id === chatId);
+      return [chat, chat?.messages.find((item) => item.id === messageId)];
+    };
+    const apply = (result) => {
+      const [chat, message] = find();
+      if (!chat || !message) return;
+      message.content = String(result.answer || '');
+      message.images = safeImages({ images: (result.images || []).map((image) => ({ url: String(image?.url || ''), filename: String(image?.filename || '') })) });
+      message.videos = safeVideos({ videos: (result.videos || []).map((video) => ({ url: String(video?.url || ''), filename: String(video?.filename || '') })) });
+      const progress = result.progress;
+      if (progress && typeof progress === 'object') {
+        message.progress = { step: String(progress.step || ''), scene: Number(progress.scene) || 0, total: Number(progress.total) || 3 };
+        if (typeof progress.preview === 'string' && SKETCH_RE.test(progress.preview)) message.preview = progress.preview;
+      }
+      const queue = result.queue;
+      message.queue = queue && (Number(queue.position) > 0 || queue.busy) ? { position: Number(queue.position) || 0, running: queue.running || null, busy: Boolean(queue.busy) } : null;
+      if (chat.id === activeId) { if (message.content || message.images.length || message.videos.length) renderWorkspace(); else setVideoStatus(chat, message); }
+    };
+    let result = null;
+    try { result = await recoverReply(messageId, new AbortController().signal, apply, 45 * 60 * 1000); } catch { result = null; }
+    const [chat, message] = find();
+    if (!chat || !message || message.state !== 'streaming') return;
+    if (result) {
+      apply(result);
+      const empty = !displayAssistantContent(message.content).trim() && !message.images.length && !message.videos.length;
+      if (result.error) message.error = String(result.error.message || 'La réponse a échoué.');
+      else if (message.task === 'video' && !message.videos.length) message.error = 'Muse a répondu sans vidéo. Elle n’a pas été comptée : réessaie.';
+      else if (empty) message.error = 'NathGPT a renvoyé une réponse vide.';
+      if (message.task === 'video') refreshVideoQuota();
+    } else {
+      message.error = 'Réponse interrompue.';
+    }
+    message.state = 'done';
+    message.queue = null;
+    delete message.progress;
+    delete message.preview;
+    saveChats(chatId);
+    if (chatId === activeId) renderWorkspace();
+    renderAll();
+  }
+  // Interroge le serveur jusqu'à la fin de la réponse. null si le serveur ne la connaît pas.
+  async function recoverReply(requestId, signal, onPartial, maxMs = 6 * 60 * 1000) {
+    const deadline = Date.now() + maxMs;
     while (Date.now() < deadline) {
       if (signal.aborted) throw new DOMException('Réponse arrêtée.', 'AbortError');
       try {
@@ -2827,7 +2886,10 @@
     } catch (error) { adminMessage(`Libération impossible : ${error.message}`, 'bad'); }
     finally { $('admin-release').disabled = false; refreshAdminStatus(); }
   });
-  window.addEventListener('beforeunload', () => pendingRequest?.abort());
+  // Quitter l'app ne coupe plus rien : la génération continue sur le serveur et revient à la réouverture.
+  let leavingPage = false;
+  window.addEventListener('pagehide', (event) => { if (!event.persisted) leavingPage = true; });
+  window.addEventListener('pageshow', () => { leavingPage = false; });
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && account) { event.preventDefault(); newChat(); }
     if (event.key === 'Escape') {
