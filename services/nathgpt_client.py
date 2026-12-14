@@ -183,7 +183,12 @@ def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
         step = str(payload.get("step") or "")
         if step not in ("plan", "scene", "assemble"):
             return None
-        return "progress", {"step": step, "scene": int(payload.get("scene") or 0), "total": int(payload.get("total") or 3)}
+        data = {"step": step, "scene": int(payload.get("scene") or 0), "total": int(payload.get("total") or 3)}
+        preview = payload.get("preview")
+        # Aperçu flou de la 1re partie (petite image JPEG) : affiché « en train d'être dessiné ».
+        if isinstance(preview, str) and preview.startswith("data:image/jpeg;base64,") and len(preview) < 120_000:
+            data["preview"] = preview
+        return "progress", data
     if kind == "done":
         return "done", _usage_data(payload)
     if kind == "error":

@@ -581,7 +581,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         keep = ("nom", "actif", "valide", "erreur", "messages_jour", "images_jour", "messages_semaine", "images_semaine",
                 "messages_total", "images_total", "dernier", "restant_pct", "restant_le", "limite_atteinte", "limite",
                 "plan", "reset", "bonus_restant", "bonus_utilise_pct", "epingle", "restant_semaine_pct",
-                "bonus_restant_pct", "reset_le", "vitesse_h", "doublon")
+                "bonus_restant_pct", "reset_le", "vitesse_h", "doublon", "pause")
         accounts = [{k: item.get(k) for k in keep} for item in data.get("comptes") or [] if isinstance(item, dict)]
         estimate = data.get("estimation") if isinstance(data.get("estimation"), dict) else None
         return {"ok": True, "model": client.model, "rotation": data.get("rotation"), "pinned": data.get("epingle"),
@@ -615,6 +615,17 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raise HTTPException(400, detail="Compte invalide.")
         await admin_upstream("POST", "/admin/muse/pin", {"nom": name})
         return {"ok": True, "pinned": name}
+
+    @app.post("/api/admin/muse/{name}/pause")
+    async def admin_muse_pause(name: str, request: Request):
+        """Compte Muse mis de côté (plus jamais utilisé) ou remis dans l'alternance."""
+        check_origin(request)
+        await admin_account(request)
+        pause = (await read_json_body(request, 256)).get("pause")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name) or not isinstance(pause, bool):
+            raise HTTPException(400, detail="Réglage invalide.")
+        await admin_upstream("POST", f"/admin/muse/{name}/pause", {"pause": pause})
+        return {"ok": True, "pause": pause}
 
     @app.post("/api/admin/muse/{name}/reset")
     async def admin_muse_reset(name: str, request: Request):

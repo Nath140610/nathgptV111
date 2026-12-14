@@ -501,7 +501,7 @@
         const thinking = message.state === 'streaming';
         const isImage = thinking && (message.task === 'image' || message.task === 'video');
         const visual = isImage ? '<div class="image-processing-ring" data-image-ring="processing" aria-label="Traitement en cours"></div>' : `<div class="assistant-orb" data-thinking-orb="${thinking ? (message.content ? 'composing' : 'working') : 'breathing'}" aria-label="Statut de NathGPT"></div>`;
-        const status = thinking ? `<div class="assistant-status${message.queue ? ' is-queued' : ''}">${escapeHtml(statusText(message))}</div>` : '';
+        const status = thinking ? `<div class="assistant-status${message.queue ? ' is-queued' : ''}">${escapeHtml(statusText(message))}</div>${sketchHtml(message)}` : '';
         const displayContent = formattedMessage(chat, message);
         const content = displayContent ? `<div class="message-text assistant-markdown">${window.NathGPTMarkdown?.render(displayContent) || escapeHtml(displayContent)}</div>` : '';
         const error = message.error ? `<div class="message-error" role="alert">${escapeHtml(message.error)}</div>` : '';
@@ -648,6 +648,12 @@
     if (message.task === 'image') return 'Traitement de la demande…';
     return message.content ? 'Rédige…' : 'Réfléchit…';
   }
+  // Aperçu flou de la 1re partie, animé comme un dessin en cours, jusqu'à la vidéo finie.
+  const SKETCH_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+  function sketchHtml(message) {
+    return message.state === 'streaming' && SKETCH_RE.test(message.preview || '')
+      ? `<figure class="video-sketch" aria-label="Aperçu de la vidéo en cours"><img src="${message.preview}" alt=""><span class="video-sketch-pen" aria-hidden="true"></span><figcaption><span class="video-sketch-dot"></span>NathGPT</figcaption></figure>` : '';
+  }
   function setVideoStatus(chat, message) {
     if (chat.id !== activeId) return;
     const row = [...$('messages').querySelectorAll('[data-message-id]')].find((node) => node.dataset.messageId === message.id);
@@ -655,6 +661,7 @@
     if (status) {
       status.textContent = statusText(message);
       status.classList.toggle('is-queued', Boolean(message.queue));
+      if (message.preview && !row.querySelector('.video-sketch')) status.insertAdjacentHTML('afterend', sketchHtml(message));
     }
   }
   function serverError(status, detail) {
@@ -823,6 +830,7 @@
         }
         else if (event.event === 'progress') {
           assistant.progress = { step: String(payload.step || ''), scene: Number(payload.scene) || 0, total: Number(payload.total) || 3 };
+          if (typeof payload.preview === 'string' && SKETCH_RE.test(payload.preview)) assistant.preview = payload.preview;
           setVideoStatus(updated, assistant);
           continue;
         }
@@ -859,6 +867,7 @@
     } finally {
       assistant.state = 'done';
       assistant.queue = null;
+      delete assistant.preview;   // aperçu temporaire : jamais gardé dans l'historique
       pendingRequest = null;
       pendingRequestId = null;
       saveChats(updated.id); updateAssistant(updated, assistant); updateSendButton();
@@ -1389,7 +1398,7 @@
   function renderMuse(data) {
     const accounts = data.accounts || [];
     const pinned = data.pinned || null;
-    $('muse-pin').innerHTML = [['', 'Auto'], ...accounts.filter((item) => item.valide !== false || item.nom === pinned).map((item) => [item.nom, item.nom])]
+    $('muse-pin').innerHTML = [['', 'Auto'], ...accounts.filter((item) => (item.valide !== false && !item.pause) || item.nom === pinned).map((item) => [item.nom, item.nom])]
       .map(([name, label]) => `<button type="button" data-muse-pin="${escapeHtml(name)}" class="${(pinned || '') === name ? 'is-active' : ''}">${escapeHtml(label)}</button>`).join('');
     $('muse-meta').textContent = `Modèle ${data.model || 'NGT2'} · alternance ${data.rotation === 'requete' ? 'à chaque message' : data.rotation === 'aucune' ? 'désactivée' : 'par conversation'}`;
     if (!accounts.length) {
@@ -1413,7 +1422,7 @@
       large: ['ok', 'Ça tiendra largement : presque rien n’a été consommé ces dernières heures.'],
       attente: ['', 'Estimation dans quelques heures : il faut au moins deux lectures de la jauge à une heure d’écart.'],
     }[estimate.etat];
-    const read = accounts.filter((item) => item.valide !== false && typeof item.restant_semaine_pct === 'number');
+    const read = accounts.filter((item) => item.valide !== false && !item.pause && typeof item.restant_semaine_pct === 'number');
     const avg = (values) => (values.length ? values.reduce((total, value) => total + value, 0) / values.length : null);
     const weekAll = avg(read.map((item) => clampPct(item.restant_semaine_pct)));
     const bonusAll = avg(read.map((item) => clampPct(item.bonus_restant_pct)).filter((value) => value !== null));
@@ -1422,13 +1431,13 @@
         ${bar('Quota de la semaine', weekAll, `${read.length} compte${read.length > 1 ? 's' : ''} lu${read.length > 1 ? 's' : ''} sur ${accounts.length}`)}
         ${bar('Tokens en plus', bonusAll, 'Ne reviennent pas à la remise à zéro')}
         ${estimateText ? `<p class="muse-estimate ${estimateText[0]}">${icon('gauge', 14)} ${escapeHtml(estimateText[1])}</p>` : ''}
-        <small>Compte en cours relu chaque heure · tous les comptes avec le bouton, pas trop souvent (changer de compte sans arrêt rend Meta méfiant)${data.read_all_at ? ` · dernière lecture complète ${formatAgo(data.read_all_at)}` : ''}</small>
+        <small>Lu seulement avec le bouton « Actualiser », pas trop souvent (changer de compte sans arrêt rend Meta méfiant)${data.read_all_at ? ` · dernière lecture ${formatAgo(data.read_all_at)}` : ''}</small>
       </article>`;
     $('muse-accounts').innerHTML = summary + accounts.map((item) => {
       const week = clampPct(item.restant_semaine_pct);
       const bonus = clampPct(item.bonus_restant_pct);
       const pct = clampPct(item.restant_pct);
-      const state = item.valide === false ? ['Session expirée', 'bad'] : item.limite_atteinte ? ['Quota épuisé', 'bad'] : pct !== null && pct < 15 ? ['Presque épuisé', 'busy'] : ['Disponible', 'ok'];
+      const state = item.pause ? ['En pause', 'busy'] : item.valide === false ? ['Session expirée', 'bad'] : item.limite_atteinte ? ['Quota épuisé', 'bad'] : pct !== null && pct < 15 ? ['Presque épuisé', 'busy'] : ['Disponible', 'ok'];
       const reset = item.reset_le ? `remise à zéro le ${day(item.reset_le)}` : (item.reset ? escapeHtml(item.reset.replace(/^Weekly limit resets on/i, 'remise à zéro le')) : '');
       const forecast = (estimate.comptes || []).find((entry) => entry.nom === item.nom);
       const forecastText = forecast && forecast.vitesse_h ? (forecast.suffit === false ? `<p class="muse-estimate ${forecast.bonus ? 'busy' : 'bad'}">Semaine vide vers ${when(forecast.vide_le)}, avant sa remise à zéro${forecast.bonus ? ' : les tokens en plus prendront le relais' : ''}</p>` : `<p class="muse-estimate ok">Tiendra jusqu’à sa remise à zéro</p>`) : '';
@@ -1439,6 +1448,7 @@
         <header><strong>${escapeHtml(item.nom)}</strong>${item.epingle ? '<span class="muse-tag">épinglé</span>' : (item.actif ? '<span class="muse-tag">actif</span>' : '')}<span class="admin-chip ${state[1]} muse-state"><strong>${state[0]}</strong></span></header>
         ${gauge}
         <dl><div><dt>Aujourd’hui</dt><dd>${item.messages_jour} msg · ${item.images_jour} img</dd></div><div><dt>Semaine</dt><dd>${item.messages_semaine} msg · ${item.images_semaine} img</dd></div><div><dt>Total</dt><dd>${item.messages_total} msg</dd></div><div><dt>Dernier usage</dt><dd>${escapeHtml(formatAgo(item.dernier))}</dd></div></dl>
+        <button type="button" class="muse-reset" data-muse-pause="${escapeHtml(item.nom)}" data-pause="${item.pause ? '0' : '1'}">${item.pause ? 'Réactiver ce compte' : 'Mettre en pause'}</button>
         ${item.limite_atteinte ? `<p class="muse-limit">${escapeHtml(item.limite?.texte || 'Muse a signalé une limite atteinte.')}</p><button type="button" class="muse-reset" data-muse-reset="${escapeHtml(item.nom)}">Remettre dans la rotation</button>` : ''}
         ${item.valide === false ? `<p class="muse-limit">${escapeHtml(item.erreur || 'Session expirée')} : reconnecte ce compte avec 08_CONNEXION_MUSE.bat (choix 1).</p>` : ''}
         ${item.valide !== false && (item.doublon || []).length ? `<p class="muse-limit">Même jauge exactement que ${escapeHtml(item.doublon.join(', '))} : c’est sans doute la même session Muse. Reconnecte le compte qui n’est pas le bon avec 08_CONNEXION_MUSE.bat (choix 1).</p>` : ''}
@@ -1497,6 +1507,17 @@
     catch (error) { $('muse-accounts').innerHTML = `<p class="admin-empty">Quota indisponible : ${escapeHtml(error.message)}</p>`; }
   }
   $('muse-accounts').addEventListener('click', async (event) => {
+    const pauseButton = event.target.closest('[data-muse-pause]');
+    if (pauseButton) {
+      pauseButton.disabled = true;
+      const pause = pauseButton.dataset.pause === '1';
+      try {
+        await api(`/api/admin/muse/${encodeURIComponent(pauseButton.dataset.musePause)}/pause`, { method: 'POST', body: JSON.stringify({ pause }) });
+        adminMessage(pause ? `${pauseButton.dataset.musePause} est en pause : il ne sera plus utilisé.` : `${pauseButton.dataset.musePause} est de retour dans l’alternance.`, '');
+        await refreshMuse();
+      } catch (error) { adminMessage(error.message, 'is-error'); pauseButton.disabled = false; }
+      return;
+    }
     const button = event.target.closest('[data-muse-reset]');
     if (!button) return;
     button.disabled = true;
