@@ -181,7 +181,7 @@ def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
     if kind == "progress" and isinstance(payload, dict):
         # Vidéo de 30 s : plan des scènes, scène n/3, assemblage.
         step = str(payload.get("step") or "")
-        if step not in ("plan", "scene", "assemble"):
+        if step not in ("plan", "scene", "assemble", "restart"):
             return None
         data = {"step": step, "scene": int(payload.get("scene") or 0), "total": int(payload.get("total") or 3)}
         preview = payload.get("preview")
@@ -192,6 +192,10 @@ def normalize_event(event: SSEEvent) -> tuple[str, dict] | None:
     if kind == "done":
         return "done", _usage_data(payload)
     if kind == "error":
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict) and error.get("type") == "muse_limit":
+            # Tous les comptes Muse sont à court de tokens : on le dit clairement.
+            return "error", {"code": "muse_limit", "message": "Tous les comptes Muse sont à court de tokens pour le moment. Réessaie un peu plus tard."}
         return "error", {"code": "upstream_error", "message": "NathGPT a interrompu la réponse."}
     return None
 

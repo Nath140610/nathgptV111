@@ -635,6 +635,7 @@
     const scenes = progress?.total || Math.round((message.seconds || 10) / 10);
     if (progress?.step === 'scene') return progress.scene > 1 ? `Muse continue la vidéo : partie ${progress.scene}/${scenes}… (1 à 4 min chacune)` : `Partie 1/${scenes} en cours… (1 à 4 min chacune)`;
     if (progress?.step === 'assemble') return `Assemblage des ${scenes} parties…`;
+    if (progress?.step === 'restart') return 'Ce compte Muse n’a plus de tokens : la vidéo recommence sur un autre compte…';
     return (message.seconds || 10) > 10 ? `Muse prépare ta vidéo de ${message.seconds} s… (${scenes * 2} à ${scenes * 4} min)` : 'Muse tourne ta vidéo… (1 à 4 min)';
   }
   // File d'attente : une seule génération à la fois sur la VM.
@@ -835,6 +836,10 @@
         else if (event.event === 'progress') {
           assistant.progress = { step: String(payload.step || ''), scene: Number(payload.scene) || 0, total: Number(payload.total) || 3 };
           if (typeof payload.preview === 'string' && SKETCH_RE.test(payload.preview)) assistant.preview = payload.preview;
+          if (payload.step === 'restart') {
+            delete assistant.preview;
+            [...$('messages').querySelectorAll(`[data-message-id="${CSS.escape(assistant.id)}"] .video-sketch`)].forEach((node) => node.remove());
+          }
           setVideoStatus(updated, assistant);
           continue;
         }

@@ -346,3 +346,11 @@ def test_app_fermee_pendant_la_generation(tmp_path):
             assert saved['state'] == 'done' and saved['content'] == 'Voici la recette' and 'error' not in saved
 
     run(scenario())
+
+
+def test_erreurs_muse_lisibles():
+    from services.nathgpt_client import normalize_event
+    assert normalize_event(SSEEvent('error', '{"error":{"message":"x","type":"muse_limit"}}'))[1]['code'] == 'muse_limit'
+    assert 'tokens' in normalize_event(SSEEvent('error', '{"error":{"message":"x","type":"muse_limit"}}'))[1]['message']
+    assert normalize_event(SSEEvent('error', '{"error":"boom"}'))[1]['message'] == 'NathGPT a interrompu la réponse.'
+    assert normalize_event(SSEEvent('progress', '{"step":"restart","scene":1,"total":3}'))[1]['step'] == 'restart'
