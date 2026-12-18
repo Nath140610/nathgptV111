@@ -41,12 +41,14 @@
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
   }
   document.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon, Number(node.dataset.size) || 18); });
-  // iPhone / iPad : NathGPT s'utilise installé sur l'écran d'accueil (PWA), seul moyen d'y recevoir les notifications.
-  if ((/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
-      && !(navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches)) {
-    $('install-gate').hidden = false;
-    document.documentElement.classList.add('install-locked');
-  }
+  // Installation sur l'écran d'accueil (PWA) : Android propose sa fenêtre d'installation, on la garde pour notre bouton.
+  let installPromptEvent = null;
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    installPromptEvent = event;
+    if (!$('install-page').hidden) renderInstallPage();
+  });
+  window.addEventListener('appinstalled', () => { installPromptEvent = null; if (!$('install-page').hidden) renderInstallPage(true); });
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // iOS ne réduit pas 100dvh quand le clavier s'ouvre : l'interface suit le viewport visible.
@@ -429,9 +431,9 @@
     $('auth-card').dataset.mode = next;
     for (const tab of document.querySelectorAll('[data-auth-mode]')) tab.setAttribute('aria-selected', String(tab.dataset.authMode === next));
     $('password').autocomplete = next === 'signup' ? 'new-password' : 'current-password';
-    $('password').placeholder = next === 'signup' ? '8 caractères minimum' : 'Votre mot de passe';
-    $('auth-title').textContent = next === 'signup' ? 'Créer votre compte' : 'Bon retour';
-    $('auth-subtitle').textContent = next === 'signup' ? 'Un pseudo, un mot de passe. C’est tout.' : 'Retrouvez votre espace de conversation.';
+    $('password').placeholder = next === 'signup' ? '8 caractères minimum' : 'Ton mot de passe';
+    $('auth-title').textContent = next === 'signup' ? 'Crée ton compte' : 'Content de te revoir';
+    $('auth-subtitle').textContent = next === 'signup' ? 'Un pseudo et un mot de passe, rien d’autre.' : 'Connecte-toi pour retrouver tes conversations.';
     $('auth-submit').querySelector('.auth-submit-label').textContent = next === 'signup' ? 'Créer mon compte' : 'Se connecter';
     restartAnimation($('auth-title'), 'auth-swap');
     restartAnimation($('auth-subtitle'), 'auth-swap');
@@ -565,11 +567,12 @@
     updateSendButton();
   }
   async function refreshMaintenance() {
-    if (!account) return;
+    if (!account || document.visibilityState === 'hidden') return;
     try { const data = await api('/api/maintenance'); maintenance = { on: data.on === true, message: String(data.message || '') }; } catch { return; }
     renderMaintenance();
   }
   setInterval(refreshMaintenance, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshMaintenance(); });
   $('maintenance-toggle').addEventListener('click', async () => {
     const button = $('maintenance-toggle');
     button.disabled = true;
@@ -2908,31 +2911,85 @@
     if (!document.fullscreenElement && !$('voice-panel').hidden) cancelVoice();
   });
 
-  // iPhone / iPad : NathGPT ne s'utilise que depuis l'écran d'accueil (mode app plein écran).
+  // Téléphone : on demande d'installer NathGPT sur l'écran d'accueil (obligatoire sur iPhone/iPad, proposé sur Android).
+  const deviceUA = navigator.userAgent;
+  const isAppleMobile = /iPhone|iPad|iPod/.test(deviceUA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const INSTALL_SKIP_KEY = 'nathgpt-install-skip';
+  const glyphs = {
+    share: '<path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/>',
+    add: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/>',
+    more: '<circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/>',
+    phone: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/>',
+  };
+  const glyph = (name) => `<span class="install-glyph"><svg viewBox="0 0 24 24" aria-hidden="true">${glyphs[name]}</svg></span>`;
+  function inAppBrowser() {
+    const match = deviceUA.match(/Instagram|FBAN|FBAV|Snapchat|TikTok|musical_ly|BytedanceWebview|Discord|LinkedInApp|Line\/|Twitter|GSA\//);
+    if (!match) return '';
+    return { FBAN: 'Facebook', FBAV: 'Facebook', musical_ly: 'TikTok', BytedanceWebview: 'TikTok', LinkedInApp: 'LinkedIn', 'Line/': 'LINE', 'GSA/': 'Google' }[match[0]] || match[0];
+  }
+  // iPhone / iPad : NathGPT ne s'utilise que depuis l'écran d'accueil (seul moyen d'y recevoir les notifications).
   function requiresHomeScreen(nav = navigator, standaloneMedia = matchMedia('(display-mode: standalone)').matches) {
     const ios = /iPhone|iPad|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
     return ios && nav.standalone !== true && !standaloneMedia;
   }
-  function showInstallGate() {
-    const ua = navigator.userAgent;
-    const inApp = ua.match(/Instagram|FBAN|FBAV|Snapchat|TikTok|musical_ly|BytedanceWebview|Discord|LinkedInApp|Line\/|Twitter|GSA\//);
-    if (inApp) {
-      const app = { FBAN: 'Facebook', FBAV: 'Facebook', musical_ly: 'TikTok', BytedanceWebview: 'TikTok', LinkedInApp: 'LinkedIn', 'Line/': 'LINE', 'GSA/': 'Google' }[inApp[0]] || inApp[0];
-      $('ios-install-browser').textContent = `Tu es dans ${app} : l’ajout à l’écran d’accueil n’y est pas possible. Ouvre d’abord ce lien dans Safari (menu ••• › Ouvrir dans Safari).`;
-      $('ios-install-browser').hidden = false;
-    } else if (/CriOS|FxiOS|EdgiOS/.test(ua)) {
-      $('ios-install-share-hint').textContent = 'Dans la barre d’adresse en haut, ou ouvre ce lien dans Safari.';
+  // Android : l'installation est proposée, et peut être repoussée d'une semaine.
+  function suggestsInstall(nav = navigator, standaloneMedia = matchMedia('(display-mode: standalone)').matches, skippedAt = 0, now = Date.now()) {
+    if (!/Android/.test(nav.userAgent) || standaloneMedia) return false;
+    return !(skippedAt && now - skippedAt < 7 * 24 * 60 * 60 * 1000);
+  }
+  function renderInstallPage(installed = false) {
+    const inApp = inAppBrowser();
+    const otherIOSBrowser = isAppleMobile && /CriOS|FxiOS|EdgiOS/.test(deviceUA);
+    const iphoneSafari = isAppleMobile && /iPhone|iPod/.test(deviceUA) && !otherIOSBrowser && !inApp;
+    let steps = [];
+    let warning = '';
+    if (installed) {
+      $('install-title').textContent = 'NathGPT est installé';
+      $('install-lead').textContent = 'Ferme cette page et ouvre NathGPT depuis son icône sur ton écran d’accueil.';
+    } else if (isAppleMobile) {
+      if (inApp) warning = `Tu es dans ${inApp} : l’installation n’y est pas possible. Ouvre ce lien dans Safari (menu ••• › Ouvrir dans Safari).`;
+      steps = [
+        [`Touche ${glyph('share')} <strong>Partager</strong>`, otherIOSBrowser ? 'Dans la barre d’adresse, en haut.' : 'En bas de Safari, ou dans le menu •••.'],
+        [`Choisis ${glyph('add')} <strong>Sur l’écran d’accueil</strong>`, 'Fais défiler la liste si tu ne le vois pas.'],
+        ['Touche <strong>Ajouter</strong>, puis ouvre <strong>NathGPT</strong> depuis son icône', 'Tu te connecteras dans l’app avec ton pseudo.'],
+      ];
+    } else {
+      if (inApp) warning = `Tu es dans ${inApp} : l’installation n’y est pas possible. Ouvre ce lien dans Chrome (menu ⋮ › Ouvrir dans Chrome).`;
+      steps = installPromptEvent ? [] : [
+        [`Ouvre le menu ${glyph('more')} du navigateur`, 'En haut à droite dans Chrome, en bas dans Samsung Internet.'],
+        [`Touche ${glyph('phone')} <strong>Installer l’application</strong>`, 'Parfois appelé « Ajouter à l’écran d’accueil ».'],
+        ['Ouvre <strong>NathGPT</strong> depuis sa nouvelle icône', 'Tu te connecteras dans l’app avec ton pseudo.'],
+      ];
     }
-    const ipad = !/iPhone|iPod/.test(ua);
-    $('ios-install').classList.toggle('is-ipad', ipad || /CriOS|FxiOS|EdgiOS/.test(ua));
-    $('ios-install').classList.toggle('no-pointer', Boolean(inApp));
+    $('install-warning').textContent = warning;
+    $('install-warning').hidden = !warning;
+    $('install-native').hidden = installed || !installPromptEvent || Boolean(inApp);
+    $('install-steps').hidden = installed || !steps.length;
+    $('install-steps').innerHTML = steps.map(([text, hint], index) => `<li><span class="install-step-num">${index + 1}</span><span class="install-step-text">${text}<small>${hint}</small></span></li>`).join('');
+    $('install-skip').hidden = isAppleMobile;
+    $('install-skip').textContent = installed ? 'Continuer ici' : 'Continuer dans le navigateur';
+    $('install-pointer').hidden = installed || !iphoneSafari;
+  }
+  function showInstallPage() {
+    renderInstallPage();
     $('auth-page').hidden = true;
     $('app-shell').hidden = true;
-    $('ios-install').hidden = false;
+    $('install-page').hidden = false;
   }
-
-  if (requiresHomeScreen()) showInstallGate();
-  else {
+  $('install-native').addEventListener('click', async () => {
+    if (!installPromptEvent) return;
+    const prompt = installPromptEvent;
+    installPromptEvent = null;
+    prompt.prompt();
+    const choice = await prompt.userChoice.catch(() => null);
+    renderInstallPage(choice?.outcome === 'accepted');
+  });
+  $('install-skip').addEventListener('click', () => {
+    localStorage.setItem(INSTALL_SKIP_KEY, String(Date.now()));
+    $('install-page').hidden = true;
+    boot();
+  });
+  function boot() {
     // La session est un cookie httpOnly : on demande au serveur quel compte est connecté.
     api('/api/auth/me')
       .then((data) => {
@@ -2940,4 +2997,7 @@
       })
       .catch(() => showAuth());
   }
+
+  if (requiresHomeScreen() || suggestsInstall(navigator, undefined, Number(localStorage.getItem(INSTALL_SKIP_KEY) || 0))) showInstallPage();
+  else boot();
 })();

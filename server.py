@@ -6,6 +6,8 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import gzip
+import hashlib
 import hmac
 import json
 import logging
@@ -1692,18 +1694,54 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return job.summary()
 
     # GET + HEAD : les moniteurs (UptimeRobot…) testent souvent en HEAD.
+    static_cache: dict[str, tuple[bytes, bytes | None, str, str]] = {}
+    compressible = (".html", ".css", ".js", ".webmanifest", ".json", ".svg", ".txt")
+
+    def load_static(name: str):
+        cached = static_cache.get(name)
+        if cached:
+            return cached
+        path = SITE_DIR / name
+        if not path.is_file():
+            return None
+        raw = path.read_bytes()
+        packed = gzip.compress(raw, compresslevel=9, mtime=0) if name.endswith(compressible) else None
+        if packed is not None and len(packed) >= len(raw):
+            packed = None
+        if name.endswith(".webmanifest"): media_type = "application/manifest+json"
+        elif name.endswith(".js"): media_type = "text/javascript; charset=utf-8"
+        elif name.endswith(".css"): media_type = "text/css; charset=utf-8"
+        elif name.endswith(".html"): media_type = "text/html; charset=utf-8"
+        elif name.endswith(".png"): media_type = "image/png"
+        else: media_type = "application/octet-stream"
+        etag = '"' + hashlib.sha256(raw).hexdigest()[:20] + '"'
+        static_cache[name] = cached = (raw, packed, etag, media_type)
+        return cached
+
     @app.api_route("/{filename:path}", methods=["GET", "HEAD"])
-    async def static(filename: str):
+    async def static(filename: str, request: Request):
         name = STATIC_FILES.get(filename)
         if not name:
             raise HTTPException(404)
-        path = SITE_DIR / name
-        if not path.is_file():
+        cached = load_static(name)
+        if not cached:
             raise HTTPException(404)
-        media_type = "application/manifest+json" if name.endswith(".webmanifest") else None
-        response = FileResponse(path, media_type=media_type)
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        raw, packed, etag, media_type = cached
+        cache_control = "no-cache" if name in ("index.html", "sw.js") else "public, max-age=0, must-revalidate"
+        if name == "logo.png":
+            cache_control = "public, max-age=86400"
+        headers = {"Cache-Control": cache_control, "ETag": etag, "Vary": "Accept-Encoding"}
+        inm = request.headers.get("if-none-match", "")
+        if etag in [t.strip().removeprefix("W/") for t in inm.split(",")]:
+            return Response(status_code=304, headers=headers)
+        body = raw
+        if packed is not None and "gzip" in request.headers.get("accept-encoding", "").lower():
+            body = packed
+            headers["Content-Encoding"] = "gzip"
+        headers["Content-Length"] = str(len(body))
+        if request.method == "HEAD":
+            return Response(status_code=200, headers=headers, media_type=media_type)
+        return Response(body, media_type=media_type, headers=headers)
 
     return app
 

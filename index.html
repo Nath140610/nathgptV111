@@ -29,11 +29,11 @@
           <button id="auth-tab-signup" type="button" role="tab" aria-selected="true" data-auth-mode="signup">Créer un compte</button>
           <button id="auth-tab-login" type="button" role="tab" aria-selected="false" data-auth-mode="login">Se connecter</button>
         </div>
-        <h2 id="auth-title">Créer votre compte</h2>
-        <p id="auth-subtitle" class="auth-subtitle">Un pseudo, un mot de passe. C’est tout.</p>
+        <h2 id="auth-title">Crée ton compte</h2>
+        <p id="auth-subtitle" class="auth-subtitle">Un pseudo et un mot de passe, rien d’autre.</p>
         <form id="auth-form" novalidate>
           <label for="pseudo">Pseudo</label>
-          <div class="auth-field"><span data-icon="user" data-size="17"></span><input id="pseudo" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" maxlength="24" placeholder="Votre pseudo" required><span id="pseudo-state" class="auth-field-state" aria-hidden="true"><span data-icon="check" data-size="13"></span></span></div>
+          <div class="auth-field"><span data-icon="user" data-size="17"></span><input id="pseudo" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" maxlength="24" placeholder="Ton pseudo" required><span id="pseudo-state" class="auth-field-state" aria-hidden="true"><span data-icon="check" data-size="13"></span></span></div>
           <p id="pseudo-hint" class="auth-hint">3 à 24 caractères</p>
           <label for="password">Mot de passe</label>
           <div class="auth-field"><span data-icon="lock" data-size="17"></span><input id="password" type="password" autocomplete="new-password" enterkeyhint="go" placeholder="8 caractères minimum" required><button id="toggle-password" class="auth-eye" type="button" aria-label="Afficher le mot de passe" aria-pressed="false"><span data-icon="eye" data-size="18"></span></button></div>
@@ -41,14 +41,9 @@
           <p id="auth-error" class="form-error" role="alert" hidden></p>
           <button id="auth-submit" class="auth-submit" type="submit"><span class="auth-submit-label">Créer mon compte</span><span class="auth-spinner" aria-hidden="true"></span><span class="auth-submit-arrow" data-icon="arrow-up" data-size="17"></span></button>
         </form>
-        <ul class="auth-perks" aria-label="Points forts">
-          <li><span data-icon="shield" data-size="13"></span> Compte sécurisé</li>
-          <li><span data-icon="sparkles" data-size="13"></span> Réponses en direct</li>
-          <li><span data-icon="mic" data-size="13"></span> Mode vocal</li>
-        </ul>
       </section>
     </div>
-    <footer class="auth-footer"><span data-icon="shield" data-size="14"></span> Mot de passe chiffré, conversations synchronisées entre vos appareils.</footer>
+    <footer class="auth-footer"><span data-icon="shield" data-size="14"></span> Mot de passe chiffré, conversations synchronisées sur tous tes appareils.</footer>
   </main>
 
   <div id="app-shell" class="app-shell" hidden>
@@ -81,19 +76,6 @@
       <div class="voice-controls"><span>Agent (auto)</span><button id="voice-finish" class="voice-control voice-finish" type="button" aria-label="Terminer et envoyer" title="Terminer et envoyer"><span data-icon="mic" data-size="18"></span></button><button id="voice-cancel" class="voice-control voice-cancel" type="button" aria-label="Annuler la dictée" title="Annuler la dictée"><span data-icon="x" data-size="18"></span></button></div>
     </div>
   </section>
-  <div id="install-gate" class="install-gate" role="dialog" aria-modal="true" aria-labelledby="install-title" hidden>
-    <div class="install-card">
-      <img src="logo.png" alt="" width="64" height="64" class="install-logo">
-      <h2 id="install-title">Installe NathGPT sur ton iPhone</h2>
-      <p>Sur iPhone, NathGPT s’utilise depuis l’écran d’accueil : c’est ce qui te permet d’être prévenu quand une image ou une vidéo est prête</p>
-      <ol class="install-steps">
-        <li><span class="install-key" data-icon="share" data-size="18"></span><span>Touche <strong>Partager</strong> dans la barre de Safari</span></li>
-        <li><span class="install-key" data-icon="square-plus" data-size="18"></span><span>Choisis <strong>Sur l’écran d’accueil</strong>, puis <strong>Ajouter</strong></span></li>
-        <li><span class="install-key"><img src="logo.png" alt="" width="18" height="18"></span><span>Ouvre <strong>NathGPT</strong> depuis la nouvelle icône</span></li>
-      </ol>
-      <small>Tu ne vois pas l’option ? Ouvre ce lien dans Safari</small>
-    </div>
-  </div>
   <dialog id="gallery-dialog" class="sticker-dialog gallery-dialog" aria-labelledby="gallery-title">
     <div class="sticker-sheet gallery-sheet">
       <header class="sticker-head"><div><h2 id="gallery-title">Mes créations</h2><p>Les images restent 4 h et les vidéos 1 h : télécharge celles que tu veux garder</p></div><button id="gallery-close" type="button" class="icon-button" aria-label="Fermer"><span data-icon="x" data-size="18"></span></button></header>
@@ -258,19 +240,17 @@
       </div>
     </div>
   </section>
-  <section id="ios-install" class="ios-install" aria-labelledby="ios-install-title" hidden>
-    <div class="ios-install-card">
-      <div class="ios-install-icon"><span class="auth-logo-ring" aria-hidden="true"></span><img src="logo.png" alt=""></div>
-      <h1 id="ios-install-title">Installe NathGPT</h1>
-      <p class="ios-install-lead">Sur iPhone et iPad, NathGPT s’utilise depuis l’écran d’accueil : plein écran, Dynamic Island et plus de barre Safari.</p>
-      <p id="ios-install-browser" class="ios-install-warning" role="alert" hidden></p>
-      <ol class="ios-install-steps">
-        <li><span class="ios-step-num">1</span><span>Touche <strong>Partager</strong> <span class="ios-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/></svg></span><small id="ios-install-share-hint">En bas de Safari, ou dans le menu <strong>•••</strong>.</small></span></li>
-        <li><span class="ios-step-num">2</span><span>Choisis <strong>Sur l’écran d’accueil</strong> <span class="ios-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg></span><small>Fais défiler la liste si tu ne le vois pas.</small></span></li>
-        <li><span class="ios-step-num">3</span><span>Touche <strong>Ajouter</strong>, puis ouvre <strong>NathGPT</strong> depuis son icône.<small>Tu te connecteras dans l’app avec ton pseudo.</small></span></li>
-      </ol>
+  <section id="install-page" class="install-page" aria-labelledby="install-title" hidden>
+    <div class="install-inner">
+      <img src="logo.png" alt="" class="install-icon" width="84" height="84">
+      <h1 id="install-title">Mets NathGPT sur ton téléphone</h1>
+      <p id="install-lead" class="install-lead">Une icône sur ton écran d’accueil, l’app en plein écran, et une notification quand une image ou une vidéo est prête.</p>
+      <p id="install-warning" class="install-warning" role="alert" hidden></p>
+      <button id="install-native" class="install-cta" type="button" hidden>Installer NathGPT</button>
+      <ol id="install-steps" class="install-steps"></ol>
+      <button id="install-skip" class="install-skip" type="button" hidden>Continuer dans le navigateur</button>
     </div>
-    <div class="ios-install-pointer" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></svg></div>
+    <div id="install-pointer" class="install-pointer" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></svg></div>
   </section>
   <script src="orbs.bundle.js" defer></script>
   <script src="voice.bundle.js" defer></script>
