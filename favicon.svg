@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" rx="14" fill="#007aff"/><svg x="4" y="4" width="56" height="56" viewBox="0 0 256 256" color="#fff"><defs><mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><path transform="rotate(-18 128 128)" d="M243 124A114 36 0 0 1 13 124" fill="none" stroke="#000" stroke-width="34"/></mask></defs>
+<g transform="rotate(-18 128 128)" fill="none" stroke="currentColor" stroke-width="20"><ellipse cx="128" cy="124" rx="114" ry="36"/></g>
+<path fill="currentColor" d="M78 198V58H114L142 121.2V58H176V198H140L112 134.8V198Z"/>
+<g transform="rotate(-18 128 128)" fill="none" stroke="currentColor" stroke-width="20"><path d="M243 124A114 36 0 0 1 13 124"/></g></svg></svg>

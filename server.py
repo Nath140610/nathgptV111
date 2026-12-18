@@ -65,6 +65,7 @@ STATIC_FILES = {
     "markdown.bundle.js": "markdown.bundle.js",
     "manifest.webmanifest": "manifest.webmanifest", "sw.js": "sw.js",
     "cricut-bot.bundle.js": "cricut-bot.bundle.js", "motion.js": "motion.js",
+    "favicon.svg": "favicon.svg",
 }
 
 
@@ -1713,6 +1714,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         elif name.endswith(".css"): media_type = "text/css; charset=utf-8"
         elif name.endswith(".html"): media_type = "text/html; charset=utf-8"
         elif name.endswith(".png"): media_type = "image/png"
+        elif name.endswith(".svg"): media_type = "image/svg+xml"
         else: media_type = "application/octet-stream"
         etag = '"' + hashlib.sha256(raw).hexdigest()[:20] + '"'
         static_cache[name] = cached = (raw, packed, etag, media_type)
@@ -1728,7 +1730,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             raise HTTPException(404)
         raw, packed, etag, media_type = cached
         cache_control = "no-cache" if name in ("index.html", "sw.js") else "public, max-age=0, must-revalidate"
-        if name == "logo.png":
+        if name in ("logo.png", "favicon.svg"):
             cache_control = "public, max-age=86400"
         headers = {"Cache-Control": cache_control, "ETag": etag, "Vary": "Accept-Encoding"}
         inm = request.headers.get("if-none-match", "")
