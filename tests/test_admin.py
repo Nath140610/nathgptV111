@@ -221,11 +221,11 @@ def test_limites_utilisation_et_epinglage(tmp_path):
             usage['image']['semaine'].update(left=0, limit=80)
             r = await client.post('/api/chat', json={'prompt': 'un chat', 'conversation_id': 'conversation_1', 'stream': True, 'mode': 'Image'})
             assert r.status_code == 429 and '80 images par semaine' in r.json()['detail'] and 'lundi' in r.json()['detail']
-            # Vidéo : une seule image de référence, et 10 ou 30 s seulement.
+            # Vidéo : 4 images de référence au plus (pas de PDF), durée par tranche de 10 s.
             png = {'name': 'a.png', 'type': 'image/png', 'base64': 'aGVsbG8='}
             pdf = {'name': 'a.pdf', 'type': 'application/pdf', 'base64': 'aGVsbG8='}
             base = {'prompt': 'un chat', 'conversation_id': 'conversation_2', 'stream': True, 'mode': 'Video'}
-            assert (await client.post('/api/chat', json={**base, 'files': [png, png]})).status_code == 400
+            assert (await client.post('/api/chat', json={**base, 'files': [png] * 5})).status_code == 400
             assert (await client.post('/api/chat', json={**base, 'files': [pdf]})).status_code == 400
             assert (await client.post('/api/chat', json={**base, 'video_seconds': 25})).status_code == 400
             assert (await client.post('/api/chat', json={**base, 'video_seconds': 70})).status_code == 400
@@ -239,7 +239,7 @@ def test_limites_utilisation_et_epinglage(tmp_path):
 
 
 def test_video_30s_reference_et_notification(tmp_path):
-    """Vidéo 30 s avec image de référence : paramètres envoyés à la VM, progression relayée, push si l'app est en arrière-plan."""
+    """Vidéo 30 s avec deux images de référence : paramètres envoyés à la VM, progression relayée, push si l'app est en arrière-plan."""
     import asyncio
     import base64 as b64
     import httpx
@@ -266,10 +266,10 @@ def test_video_30s_reference_et_notification(tmp_path):
             await client.post('/api/auth/signup', json={'pseudo': 'alice', 'password': 'motdepasse1'})
             png = {'name': 'ref.png', 'type': 'image/png', 'base64': b64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 32).decode()}
             r = await client.post('/api/chat', json={'prompt': 'un chat qui danse', 'conversation_id': 'conversation_3', 'request_id': 'req_video_30',
-                                                     'stream': True, 'mode': 'Video', 'video_seconds': 30, 'files': [png]})
+                                                     'stream': True, 'mode': 'Video', 'video_seconds': 30, 'files': [png, {**png, 'name': 'ref2.png'}]})
             assert r.status_code == 200
             assert 'event: progress' in r.text and '"scene": 2' in r.text.replace('"scene":2', '"scene": 2')
-            assert asks[0]['response_type'] == 'video' and asks[0]['video_seconds'] == 30 and asks[0]['files'][0]['filename'] == 'ref.png'
+            assert asks[0]['response_type'] == 'video' and asks[0]['video_seconds'] == 30 and [f['filename'] for f in asks[0]['files']] == ['ref.png', 'ref2.png']
             assert asks[0]['owner'] == asks[0]['video_owner']
             assert (await client.post('/api/chat/visibility', json={'request_id': 'req_video_30', 'hidden': True})).status_code == 200
     asyncio.run(run())

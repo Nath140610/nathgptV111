@@ -41,6 +41,7 @@ IMAGE_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|webp)$")
 VIDEO_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(mp4|webm)$")
 VIDEO_TYPES = {"video/mp4": "mp4", "video/webm": "webm"}
 MAX_VIDEO_BYTES = 40 * 1024 * 1024
+MAX_VIDEO_REFS = 4
 JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 CRICUT_FILE_RE = re.compile(r"^(sticker_\d{2}\.png|planche_numerotee\.png)$")
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -1278,9 +1279,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         video_task = payload.get("mode") == "Video"
         seconds = payload.get("video_seconds", 10)
         if video_task:
-            # Une seule image de référence (photo, dessin…) au plus.
-            if len(files) > 1 or any(not str(item.get("mime_type", "")).startswith("image/") for item in files):
-                raise HTTPException(400, detail="En mode vidéo, joins une seule image de référence.")
+            # Jusqu'à 4 images de référence (photos, dessins…) : la limite de Muse.
+            if len(files) > MAX_VIDEO_REFS or any(not str(item.get("mime_type", "")).startswith("image/") for item in files):
+                raise HTTPException(400, detail=f"En mode vidéo, joins jusqu'à {MAX_VIDEO_REFS} images de référence.")
             if seconds not in (10, 20, 30, 40, 50, 60) or isinstance(seconds, bool):
                 raise HTTPException(400, detail="Durée de vidéo invalide : de 10 à 60 secondes, par tranche de 10.")
         else:

@@ -783,8 +783,8 @@
     const editImage = editTask ? (editingImageUrl || safeImages(lastImageMessage(currentChat) || {}).slice(-1)[0]?.url || null) : null;
     if (editingImage) stopImageEdit(false);
     const sending = attachments;
-    if (videoTask && (sending.length > 1 || sending.some((file) => !String(file.type).startsWith('image/')))) {
-      showComposerError('En mode vidéo, joins une seule image de référence (photo ou dessin).');
+    if (videoTask && (sending.length > 4 || sending.some((file) => !String(file.type).startsWith('image/')))) {
+      showComposerError('En mode vidéo, joins jusqu’à 4 images de référence (photos ou dessins).');
       return;
     }
     let files;
